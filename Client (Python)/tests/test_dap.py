@@ -68,22 +68,32 @@ class DapClient:
             self.events.append(self._recv(remaining))
 
 
+SERVER = None
+PORT = None
+
+
+def setUpModule():
+    global SERVER, PORT
+    PORT = free_port()
+    SERVER = SDS6DebugServer(port=PORT)
+    Thread(target=SERVER.start, daemon=True).start()
+    for _ in range(50):                           # wait for the listener
+        try:
+            with socket.create_connection(('127.0.0.1', PORT), timeout=0.2):
+                break
+        except OSError:
+            time.sleep(0.1)
+
+
+def tearDownModule():
+    SERVER.machine.shutdown()
+
+
 class RemoteDebug(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.port = free_port()
-        cls.server = SDS6DebugServer(port=cls.port)
-        Thread(target=cls.server.start, daemon=True).start()
-        for _ in range(50):                       # wait for the listener
-            try:
-                with socket.create_connection(('127.0.0.1', cls.port), timeout=0.2):
-                    break
-            except OSError:
-                time.sleep(0.1)
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.server.machine.shutdown()
+        cls.port = PORT
+        cls.server = SERVER
 
     def test_upload_break_inspect_step_run(self):
         with connect(f'ws://127.0.0.1:{self.port}/debug/') as ws:
@@ -141,6 +151,72 @@ class RemoteDebug(unittest.TestCase):
             self.assertFalse(self.server.machine.running)
             r = c.request('disconnect')
             self.assertTrue(r['success'])
+
+
+SRC_DIR = os.environ.get('SDS6_SRC', r'C:\Projects\Sandboxes\SVN\Simmons_SDS6\trunk\Eprom\Reveng\E52_F44')
+SRC = os.path.join(SRC_DIR, 'SDS6_E52F54.s')
+DBG = os.path.join(SRC_DIR, 'build', 'SDS6_E52F54_mod.dbg')
+
+
+@unittest.skipUnless(os.path.exists(DBG) and os.path.exists(SRC), 'master source / MOD build .dbg not found')
+class SourceBreakpoints(unittest.TestCase):
+    """Source line breakpoints through the cc65 .dbg (uploaded like the ROMs)."""
+
+    def test_line_breakpoint_at_mainloop(self):
+        with open(SRC) as f:
+            label_line = next(i for i, l in enumerate(f, 1) if l.startswith('MainLoop:'))
+        images = {}
+        for name in ('E52_mod.bin', 'F54_mod.bin'):
+            with open(os.path.join(SRC_DIR, 'build', name), 'rb') as f:
+                images[name] = f.read()
+        with open(DBG, 'rb') as f:
+            dbg = base64.b64encode(f.read()).decode('ascii')
+        with connect(f'ws://127.0.0.1:{PORT}/debug/') as ws:
+            c = DapClient(ws)
+            c.request('initialize', {'adapterID': 'sds6'})
+            r = c.request('launch', {'dbg': dbg, 'roms': [
+                {'address': 'E000', 'data': base64.b64encode(images['E52_mod.bin']).decode('ascii')},
+                {'address': 'F000', 'data': base64.b64encode(images['F54_mod.bin']).decode('ascii')}]})
+            self.assertTrue(r['success'], r)
+            # a client path in another directory: matched by file name
+            source = {'name': 'SDS6_E52F54.s', 'path': '/elsewhere/SDS6_E52F54.s'}
+            r = c.request('setBreakpoints', {'source': source,
+                                             'breakpoints': [{'line': label_line}, {'line': 1}]})
+            bp, none = r['body']['breakpoints']
+            self.assertTrue(bp['verified'])
+            self.assertEqual(bp['line'], label_line + 1)          # label line -> its jsr GetKey
+            self.assertTrue(none['verified'] is False or none['line'] > 1)
+            c.request('configurationDone')
+            c.wait_event('stopped', reason='entry')
+            c.request('continue')
+            try:
+                c.wait_event('stopped', reason='breakpoint', timeout=15)
+            except TimeoutError:
+                m = SERVER.machine
+                self.fail(f"no break: PC=${m.mpu.pc:04X} running={m.running} bps={sorted(hex(a) for a in m.breakpoints)} "
+                          f"client={'set' if SERVER.client_socket else 'None'} events={[e.get('event') for e in c.events][-5:]}")
+            frame = c.request('stackTrace', {'threadId': 1})['body']['stackFrames'][0]
+            self.assertEqual(frame['instructionPointerReference'], bp['instructionReference'])
+            self.assertEqual(frame['line'], label_line + 1)
+            self.assertEqual(frame['source']['name'], 'SDS6_E52F54.s')
+            # clearing the source breakpoints removes them from the machine
+            c.request('setBreakpoints', {'source': source, 'breakpoints': []})
+            self.assertEqual(SERVER.machine.breakpoints, set())
+            c.request('disconnect')
+
+    def test_attach_does_not_reset(self):
+        m = SERVER.machine
+        m.start()
+        time.sleep(0.3)
+        cycles = m.mpu.processorCycles
+        with connect(f'ws://127.0.0.1:{PORT}/debug/') as ws:
+            c = DapClient(ws)
+            c.request('initialize', {'adapterID': 'sds6'})
+            r = c.request('attach', {'dbgFile': DBG})
+            self.assertTrue(r['success'])
+            self.assertGreaterEqual(m.mpu.processorCycles, cycles)     # still running, not reset
+            self.assertTrue(m.running)
+        m.pause()
 
 
 if __name__ == '__main__':

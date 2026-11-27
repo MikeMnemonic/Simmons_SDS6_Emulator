@@ -13,6 +13,7 @@ from peripherals import (
     NumericKeypad,
     SDS6ControlPanel,
 )
+from debuginfo import DebugInfo
 from peripherals.midi_monitor import MidiMonitor
 from sds6_machine import SDS6Machine
 
@@ -30,6 +31,9 @@ class SDS6DebugServer:
         self.client_socket = None
         self.running = False
         self._send_lock = Lock()
+        self.debug_info = None              # cc65 .dbg: source line <-> address
+        self._source_bps = {}               # source file name -> set of addresses
+        self._instruction_bps = set()
         self.uart_echo = None               # callback(byte) for a local terminal
         self.midi = MidiMonitor()           # MIDI OUT decoder, shown on the control panel
 
@@ -96,6 +100,27 @@ class SDS6DebugServer:
             return False
         return self.load_rom(rom.get("path"), address, data)
 
+    def load_debug_info(self, path=None, data=None):
+        """cc65 debug file (ld65 --dbgfile): a path on this PC or base64 text from the client."""
+        try:
+            if data is not None:
+                self.debug_info = DebugInfo(base64.b64decode(data).decode('utf-8', 'replace'))
+            else:
+                self.debug_info = DebugInfo.load(path)
+        except (OSError, ValueError, KeyError) as e:
+            self.debug_info = None
+            self.send_output_event(f"Error: debug info not loaded ({e})\n", "stderr")
+            return False
+        self.send_output_event(f"Debug info: {len(self.debug_info.line_addr)} source lines with code\n")
+        return True
+
+    def _apply_breakpoints(self):
+        bps = set(self._instruction_bps)
+        for addrs in self._source_bps.values():
+            bps |= addrs
+        self.machine.breakpoints.clear()
+        self.machine.breakpoints.update(bps)
+
     def update_reset_vector(self):
         self.machine.reset()
         self.send_output_event(f"Reset: PC = ${self.mpu.pc:04X}\n")
@@ -152,32 +177,53 @@ class SDS6DebugServer:
             if roms and not all(self._load_rom_entry(r) for r in roms):
                 self.send_response(request, success=False, message="DAP ROM payload failed.")
                 return
+            if "dbg" in args or "dbgFile" in args:
+                self.load_debug_info(args.get("dbgFile"), args.get("dbg"))
             self.update_reset_vector()
             self.send_response(request)
             if not args.get("stopOnEntry", True):
                 m.start()
 
+        elif command == "attach":
+            # connect to the machine as it is: no ROM load, no reset (optionally load a .dbg)
+            args = request.get("arguments", {})
+            if "dbg" in args or "dbgFile" in args:
+                self.load_debug_info(args.get("dbgFile"), args.get("dbg"))
+            self.send_response(request)
+
         elif command == "setBreakpoints":
-            # TODO: map source lines with the cc65 .dbg / listing files (placeholder mapping)
-            source_bps = request.get("arguments", {}).get("breakpoints", [])
-            m.breakpoints.clear()
-            verified = []
-            for bp in source_bps:
-                m.breakpoints.add(0xE000 + bp.get("line") * 2)
-                verified.append({"verified": True, "line": bp.get("line")})
-            self.send_response(request, body={"breakpoints": verified})
+            # source line breakpoints, mapped to addresses with the cc65 .dbg (launch "dbgFile"/"dbg")
+            args = request.get("arguments", {})
+            source = args.get("source", {})
+            src = source.get("path") or source.get("name") or ""
+            result, addrs = [], set()
+            for bp in args.get("breakpoints", []):
+                line = int(bp.get("line", 0))
+                hit = self.debug_info.resolve(src, line) if self.debug_info else None
+                if hit is None:
+                    msg = "no debug info loaded" if self.debug_info is None else "no code at or after this line"
+                    result.append({"verified": False, "line": line, "message": msg})
+                    continue
+                actual, addr = hit
+                addrs.add(addr)
+                result.append({"verified": True, "line": actual, "source": source,
+                               "instructionReference": f"0x{addr:04X}"})
+            self._source_bps[src.replace("\\", "/").split("/")[-1].lower()] = addrs
+            self._apply_breakpoints()
+            self.send_response(request, body={"breakpoints": result})
 
         elif command == "setInstructionBreakpoints":
             # address breakpoints: instructionReference "0xFB14" (+ optional offset)
-            m.breakpoints.clear()
+            self._instruction_bps = set()
             result = []
             for bp in request.get("arguments", {}).get("breakpoints", []):
                 try:
                     addr = (int(str(bp["instructionReference"]), 0) + int(bp.get("offset", 0))) & 0xFFFF
-                    m.breakpoints.add(addr)
+                    self._instruction_bps.add(addr)
                     result.append({"verified": True, "instructionReference": f"0x{addr:04X}"})
                 except (KeyError, ValueError):
                     result.append({"verified": False, "message": "bad instructionReference"})
+            self._apply_breakpoints()
             self.send_response(request, body={"breakpoints": result})
 
         elif command == "readMemory":
@@ -200,9 +246,14 @@ class SDS6DebugServer:
             self.send_response(request, body={"threads": [{"id": 1, "name": "SDS6 Main CPU"}]})
 
         elif command == "stackTrace":
-            frames = [{"id": 1, "name": f"PC: ${m.mpu.pc:04X}",
-                       "line": (m.mpu.pc - 0xE000) // 2, "column": 0,
-                       "instructionPointerReference": f"0x{m.mpu.pc:04X}"}]
+            frame = {"id": 1, "name": f"PC: ${m.mpu.pc:04X}", "line": 0, "column": 0,
+                     "instructionPointerReference": f"0x{m.mpu.pc:04X}"}
+            where = self.debug_info.source_of(m.mpu.pc) if self.debug_info else None
+            if where:
+                path, line = where
+                frame.update({"line": line, "column": 1,
+                              "source": {"name": path.replace("\\", "/").split("/")[-1], "path": path}})
+            frames = [frame]
             self.send_response(request, body={"stackFrames": frames, "totalFrames": 1})
 
         elif command == "scopes":
@@ -268,19 +319,23 @@ class SDS6DebugServer:
             pass
 
     def _handle_websocket(self, websocket):
+        # The newest connection becomes the client (events go to it). When a connection ends,
+        # only clear the state if it is still the current one: a late clean-up of an earlier
+        # connection must not cut off a client that has connected since.
         self.client_socket = websocket
         self.running = True
         try:
-            self._read_loop()
+            self._read_loop(websocket)
         finally:
-            self.running = False
-            self.client_socket = None
+            if self.client_socket is websocket:
+                self.running = False
+                self.client_socket = None
 
-    def _read_loop(self):
+    def _read_loop(self, websocket):
         buffer = ""
-        while self.running:
+        while self.running and self.client_socket is websocket:
             try:
-                chunk = self.client_socket.recv()
+                chunk = websocket.recv()
                 if not chunk:
                     break
                 buffer += chunk

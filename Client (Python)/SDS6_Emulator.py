@@ -20,6 +20,7 @@ Options:
                  (default sds6_ram.bin; --ram "" for none)
   --fast         run flat out instead of real time (1 MHz)
   --paused       start paused (wait for a debugger 'continue')
+  --dbg FILE     cc65 debug file for source line breakpoints (e.g. E52_F44/build/SDS6_E52F54_mod.dbg)
   --port N       DAP WebSocket port (default 4711)
   --host ADDR    DAP listen address (default 127.0.0.1; 0.0.0.0 for remote debugging)
 """
@@ -85,6 +86,8 @@ def main():
                              "switch on as external sync)")
     parser.add_argument("--fast", action="store_true", help="run as fast as possible")
     parser.add_argument("--paused", action="store_true", help="start paused")
+    parser.add_argument("--dbg", metavar="FILE",
+                        help="cc65 debug file (ld65 --dbgfile) for source line breakpoints")
     parser.add_argument("--port", type=int, default=4711, help="DAP WebSocket port")
     parser.add_argument("--host", default="127.0.0.1",
                         help="DAP listen address (default local only; 0.0.0.0 = reachable from other "
@@ -107,6 +110,8 @@ def main():
     else:
         print("No ROMs given: waiting for a VS Code launch configuration.")
 
+    if args.dbg and not server.load_debug_info(args.dbg):
+        print(f"Warning: debug info {args.dbg} not loaded", file=sys.stderr)
     if args.ram:
         machine.load_ram(args.ram)
         atexit.register(machine.save_ram, os.path.abspath(args.ram))

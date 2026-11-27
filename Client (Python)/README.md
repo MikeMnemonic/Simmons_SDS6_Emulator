@@ -33,6 +33,7 @@ With `--midi-out` the notes play on the Windows General MIDI synth (GM drums: 36
 | `--ram FILE` | battery-backed RAM, loaded at start and saved on exit (default `sds6_ram.bin`, `--ram ""` for none) |
 | `--fast` | run flat out (~1.2 MHz here) instead of real time |
 | `--paused` | start paused (wait for the debugger) |
+| `--dbg FILE` | cc65 debug file (from `tools/build.py`) so DAP clients can set source line breakpoints |
 | `--port N` | DAP WebSocket port (default 4711) |
 | `--host ADDR` | DAP listen address: default `127.0.0.1` (this PC only); `0.0.0.0` lets other machines connect (no authentication - trusted network only) |
 
@@ -98,23 +99,31 @@ the firmware key handlers and cross-checked against the user manual:
 
 ## Remote debugging (DAP over WebSocket)
 
+**Full instructions: [DEBUGGING.md](DEBUGGING.md)** (building with debug info, starting the emulator,
+`dap_client.py`, the protocol, remote use, pitfalls).
+
 `ws://<host>:<port>/debug/` - Debug Adapter Protocol messages, each framed as
-`Content-Length: N
-
+`Content-Length: N
+
+
+
 {json}` in one WebSocket message. Supported requests:
 
 | Request | Notes |
 |---|---|
 | `initialize` | reports `supportsInstructionBreakpoints`, `supportsReadMemoryRequest` |
 | `launch` | `roms: [{"address": "E000", "data": "<base64>"}, ...]` uploads 4 KB / 8 KB images (or `"path"` for a file on the emulator PC); resets the CPU; `stopOnEntry: false` runs at once |
+| `attach` | connect to the running machine without loading or resetting (optional `dbg` / `dbgFile`) |
+| `setBreakpoints` | source line breakpoints: `source.path` (matched by file name) + `breakpoints[].line`; needs the cc65 debug file (launch `"dbgFile"` path or `"dbg"` base64, or the `--dbg` option). A line without code moves to the next line with code; the reply gives the actual `line` and `instructionReference` |
 | `setInstructionBreakpoints` | `breakpoints: [{"instructionReference": "0xFB14"}]` - address breakpoints; a hit sends a `stopped` event with reason `breakpoint` |
 | `continue`, `pause`, `next` / `stepIn` | run, stop (event `pause`), one instruction (event `step`) |
 | `stackTrace`, `scopes`, `variables` | PC (`instructionPointerReference`), A X Y SP P, cycle / IRQ / NMI counts |
 | `readMemory` | `memoryReference` + `count`: RAM, cartridge and ROM (I/O addresses read as 0, no side effects) |
 | `uartInput`, `disconnect` | type into the 6850; disconnect pauses the CPU |
 
-`setBreakpoints` (source lines) still uses a placeholder line mapping. `tests/test_dap.py` is a
-complete client example: upload, break at MainLoop, inspect, step, run, pause.
+With debug info loaded, `stackTrace` also reports the source file and line. The master source build
+(`tools/build.py`) writes `build/SDS6_E52F54_*.dbg`. `tests/test_dap.py` is a complete client example:
+upload ROMs (+ .dbg), break at MainLoop by address and by source line, inspect, step, run, pause.
 
 ## Tests
 
