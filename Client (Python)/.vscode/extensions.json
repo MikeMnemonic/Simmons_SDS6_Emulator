@@ -1,0 +1,8 @@
+{
+    "recommendations": [
+        "x65-project.cc65-dbg",
+        "ms-python.python",
+        "ms-python.vscode-pylance",
+        "ms-python.vscode-python-envs"
+    ]
+}

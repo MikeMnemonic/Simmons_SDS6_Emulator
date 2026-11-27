@@ -1,0 +1,105 @@
+# Simmons SDS6 emulator (Python)
+
+Emulates the SDS6 main PCB with the **confirmed** memory map from the schematics and the
+E52/F54 firmware reverse engineering. It runs the factory firmware and the SDS6MON test monitor
+in real time (1 MHz NMOS 6502, py65).
+
+## Running
+
+```
+.venv\Scripts\python SDS6_Emulator.py E52.bin F54.bin                 factory firmware
+.venv\Scripts\python SDS6_Emulator.py --image <SDS6MON.bin> --terminal  test monitor (console = UART)
+```
+
+`E52_midi.bin` / `F54_midi.bin` are the MIDIEXT build of the master source
+(`Eprom/Reveng/E52_F44`, `tools/build.py` → `build/E52_mod.bin`, `F54_mod.bin`): a note-on per
+drum hit (channel 10, notes 36 38 48 45 43 37 39 42) and SysEx dump/load. The MIDI OUT strip at the bottom of the panel
+shows the output; turn MIDI on at idle with **ENTER** then **0** (`1` turns it off):
+
+```
+.venv\Scripts\python SDS6_Emulator.py E52_midi.bin F54_midi.bin --midi-out
+```
+
+With `--midi-out` the notes play on the Windows General MIDI synth (GM drums: 36 bass drum,
+38 snare, 48/45/43 toms, 37 side stick, 39 hand clap, 42 closed hi-hat).
+
+| Option | Meaning |
+|---|---|
+| `--image FILE` | one 8 KB `$E000-$FFFF` image, or a 64 KB cc65 image |
+| `--terminal` | console ⇄ 6850 UART: typed lines are sent with CR |
+| `--midi-out [DEVICE]` | play the MIDI output on a Windows MIDI device - default the built-in **Microsoft GS Wavetable Synth** (General MIDI, channel 10 = drum kit); DEVICE = index or part of the name |
+| `--midi` | also print the MIDI output on the console (the panel's MIDI OUT strip always shows it) |
+| `--ram FILE` | battery-backed RAM, loaded at start and saved on exit (default `sds6_ram.bin`, `--ram ""` for none) |
+| `--fast` | run flat out (~1.2 MHz here) instead of real time |
+| `--paused` | start paused (wait for the debugger) |
+| `--port N` | DAP WebSocket port (default 4711) |
+
+Without a RAM file the user memory starts cleared (as after **Clear Clear Pattern Sequence Song**).
+If memory ever shows as corrupt (E2, all LEDs flash on every key), use that key sequence, then ABORT.
+
+## Playing the E52/F54 firmware
+
+The E52/F54 key sequences differ from the user manual in places (verified by running them in this
+emulator). Press ABORT first to return to the switch-on state. NN = two digits on the keypad.
+A step "hit" is the selected channel button (left column) + a position button.
+
+| To | Press |
+|---|---|
+| program a new pattern | enter hits straight away, then **STORE PATTERN NN ENTER** |
+| edit pattern NN | **PROG PATTERN NN START** (manual: Enter); LOOP + position = loop line, EXT SH + position = extended short, START + position = rotate, SET DYNAM d + hits = dynamics, CLEAR clears loop line / dynamics / hits |
+| play pattern NN | **PLAY PATTERN NN START** (once) or **LOOP START** |
+| program a sequence | **PLAY SEQ PROG**, PATTERN NN, PATTERN NN, … THEN PATTERN NN … ENTER count TIMES, STOP (adds SP), **STORE SEQ NN ENTER** |
+| edit sequence NN | **PLAY SEQ NN ENTER TEMPO**, then as above |
+| play sequence NN | **PROG SEQ NN START** (once) or **LOOP** |
+| program a song | **PLAY SONG PROG**, SEQ NN, SEQ NN, …, **STORE SONG NN ENTER** |
+| play song NN | **PROG SONG NN ENTER START** |
+| show | **SHOW** (memory map), SHOW PATTERN / SEQ / SONG (numbers used), … NN ENTER, THEN steps through |
+| clear | **CLEAR PATTERN / SEQ / SONG NN ENTER** |
+| tempo readout | **TEMPO** |
+| MIDI on / off | **ENTER 0** / **ENTER 1** |
+
+Display codes: UN undefined, SP stop, AC all cleared, E2 corrupt memory, E3 sequence/song too
+long, E4 memory full, E5 too many dynamics (shown as "ES"), E6 empty sequence, E7 number 00.
+
+## Hardware model
+
+| File | Hardware |
+|---|---|
+| `sds6_machine.py` | CPU, IRQ (RC oscillator ~2.5 kHz), NMI (VIA ~IRQ), run thread with real-time pacing, breakpoints, battery RAM |
+| `peripherals/sds6_bus.py` | address decode: RAM `$0000`, cartridge `$2000`, ACIA `$7000`, panel I/O `$8000`/`$C000`, VIA `$8080`, S/H `$8090`, DIP/sync `$9000`/`$D000`, EPROMs `$E000` (mirror `$A000`) |
+| `peripherals/via_6522.py` | 6522: DAC on port A, tempo comparator on PB7, Timer 1 / Timer 2 (step clock → NMI) |
+| `peripherals/uart_6850.py` | 6850 at 31250 baud with byte timing, overrun, optional loopback |
+| `peripherals/panel_io.py` | display latches (matrix `$8010`/`$8020`, LEDs/digits `$8030`), keyboard column scan (rows `$8008`/`$8004`/`$8000`), sample/hold outputs, DIP/sync |
+| `peripherals/keymap.py` | panel button → key code (column, row) |
+| `led_matrix.py`, `seven_segment.py`, `matrix_switch.py`, `keyboard.py`, `numeric_keypad.py` | views used by the Tk control panel |
+
+The tempo pots (COARSE, with FINE ±16) drive the comparator input, so the firmware reads them
+through its own ADC routine.
+
+## Key and LED map
+
+All 20 function keys (`peripherals/keymap.py`) and the key LEDs (`keyboard.py`) are derived from
+the firmware key handlers and cross-checked against the user manual:
+
+- Key column `$20-$24` = one 2x2 block of the panel; LED register `$8030+(column-$20)`.
+- Each LED register holds 4 keys as bit pairs (row `$7F/$BF/$DF/$EF` = slot 0-3):
+  red = bit `7-2*slot`, green = bit `6-2*slot`.
+- Power-up shows exactly the manual's 8 green keys (Program Play Clear Store Show Tempo Dump
+  Load); a pressed key turns red and the next options turn green ("options green, done red").
+
+## What is not confirmed yet
+
+- **Abort at power-up**: the manual says Abort glows orange; E52/F54 leaves its LED bits off at
+  idle (green inside menus). Probably a manual/firmware revision difference.
+- **Green LED** next to the digits: shown as the right digit's decimal point.
+- The DAP debugger's source-line breakpoints still use a placeholder mapping.
+
+## Tests
+
+```
+.venv\Scripts\python -m unittest discover -s tests -v
+```
+
+Factory firmware: boot, IRQ/NMI rates, PLAY/PATTERN menus, matrix step button, tempo pot.
+SDS6MON (if `SDS6MON_BIN` or the SVN build path exists): banner, display rows, switch test,
+cartridge test.

@@ -1,0 +1,30 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name"   : "1. Start DAP Server (SDS 6 Emulator)",
+            "type"   : "cc65-dbg",
+            "request": "attach",
+            "program": "${workspaceFolder}/E52F54.bin",
+            "address": "ws://localhost:4711/debug/",
+            "trace": true
+        },
+        {
+            "name": "2. Python Debugger (DAP Client)",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "SDS6_Emulator.py",
+            "python": "${workspaceFolder}/.venv/Scripts/python.exe",
+            "console": "integratedTerminal",
+        },
+    ],
+    "compounds": [
+        {
+            "name": "3. Run Server + Python Client",
+            "configurations": [
+                "2. Python Debugger (DAP Client)",
+                "1. Start DAP Server (SDS 6 Emulator)"
+            ]
+        }
+    ]
+}

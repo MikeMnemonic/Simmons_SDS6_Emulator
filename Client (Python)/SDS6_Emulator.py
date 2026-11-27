@@ -1,0 +1,123 @@
+"""Simmons SDS6 emulator launcher.
+
+  python SDS6_Emulator.py E52.bin F54.bin            factory firmware (U20 $E000, U21 $F000)
+  python SDS6_Emulator.py E52_midi.bin F54_midi.bin --midi
+        MIDIEXT firmware (note-on per hit, SysEx dump/load) with a MIDI monitor;
+        turn MIDI on with ENTER then 0 at idle
+  python SDS6_Emulator.py --image E52F54.bin         one 8 KB image at $E000
+  python SDS6_Emulator.py --image SDS6MON.bin --terminal
+        (a 64 KB cc65 image is accepted too: $E000-$FFFF is used)
+
+Options:
+  --terminal     connect this console to the 6850 UART (31250 baud port): typed lines are
+                 sent with CR, UART output is printed - for the SDS6MON test monitor
+  --midi-out [DEVICE]  play the MIDI output on a Windows MIDI device (default: Microsoft GS
+                 Wavetable Synth, a General MIDI player: channel 10 = GM drum kit)
+  --midi         also print the MIDI output on the console (the panel always shows it)
+  --ram FILE     battery-backed RAM file, loaded at start and saved on exit
+                 (default sds6_ram.bin; --ram "" for none)
+  --fast         run flat out instead of real time (1 MHz)
+  --paused       start paused (wait for a debugger 'continue')
+  --port N       DAP WebSocket port (default 4711)
+"""
+import argparse
+import atexit
+import os
+import sys
+from threading import Thread
+
+from dap_server import SDS6DebugServer
+
+
+def load_image(server, path):
+    data = open(path, 'rb').read()
+    if len(data) == 0x10000:                # cc65 64K image: take the EPROM part
+        data = data[0xE000:]
+    if len(data) != 0x2000:
+        print(f"Error: {path} must be 8 KB ($E000-$FFFF) or a 64 KB image", file=sys.stderr)
+        return False
+    server.machine.load_rom(data, 0xE000)
+    return True
+
+
+def start_terminal(server):
+    server.uart_echo = lambda b: (sys.stdout.write(chr(b) if b != 0x0D else '\n'), sys.stdout.flush())
+
+    def reader():
+        for line in sys.stdin:
+            server.provide_uart_input(line.rstrip('\r\n') + '\r')
+    Thread(target=reader, name='UART terminal', daemon=True).start()
+
+
+def start_midi_monitor(server):
+    """Also print the decoded MIDI output on the console (the panel has its own strip)."""
+    server.midi.listeners.append(lambda text: print('MIDI', text, flush=True))
+
+
+def start_midi_out(server, device):
+    from peripherals.midi_out import MidiOut, list_devices
+    try:
+        out = MidiOut(device or None)
+    except OSError as e:
+        print(f"MIDI out not available: {e}", file=sys.stderr)
+        return
+    print(f"MIDI out -> {out.name}   (devices: {', '.join(list_devices())})")
+    server.midi.message_listeners.append(out.send)
+    atexit.register(out.close)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Simmons SDS6 emulator")
+    parser.add_argument("rom1", nargs="?", help="EPROM U20 image, 4 KB ($E000)")
+    parser.add_argument("rom2", nargs="?", help="EPROM U21 image, 4 KB ($F000)")
+    parser.add_argument("--image", help="8 KB $E000-$FFFF image (or 64 KB cc65 image)")
+    parser.add_argument("--ram", default="sds6_ram.bin", help="battery-backed RAM file")
+    parser.add_argument("--terminal", action="store_true", help="console <-> 6850 UART")
+    parser.add_argument("--midi", action="store_true", help="also print the MIDI output on the console")
+    parser.add_argument("--midi-out", nargs="?", const="", metavar="DEVICE",
+                        help="play the MIDI output on a Windows MIDI device (default: the first one, "
+                             "Microsoft GS Wavetable Synth); DEVICE = index or part of the name")
+    parser.add_argument("--fast", action="store_true", help="run as fast as possible")
+    parser.add_argument("--paused", action="store_true", help="start paused")
+    parser.add_argument("--port", type=int, default=4711, help="DAP WebSocket port")
+    args = parser.parse_args()
+
+    server = SDS6DebugServer(port=args.port)
+    machine = server.machine
+
+    if args.image:
+        if not load_image(server, args.image):
+            sys.exit(1)
+    elif args.rom1 and args.rom2:
+        if not (server.load_rom(args.rom1, 0xE000) and server.load_rom(args.rom2, 0xF000)):
+            print("Fatal: could not load the ROM files.", file=sys.stderr)
+            sys.exit(1)
+    elif args.rom1 or args.rom2:
+        print("Error: give BOTH ROM files (U20 U21), or --image, or nothing.", file=sys.stderr)
+        sys.exit(1)
+    else:
+        print("No ROMs given: waiting for a VS Code launch configuration.")
+
+    if args.ram:
+        machine.load_ram(args.ram)
+        atexit.register(machine.save_ram, os.path.abspath(args.ram))
+    machine.realtime = not args.fast
+    if args.terminal:
+        start_terminal(server)
+        server.control_panel.midi_monitor = None   # monitor text, not MIDI
+    elif args.midi:
+        start_midi_monitor(server)
+    if args.midi_out is not None and not args.terminal:
+        start_midi_out(server, args.midi_out)
+
+    if args.image or args.rom1:
+        machine.reset()
+        if not args.paused:
+            machine.start()
+
+    Thread(target=server.start, name="SDS6 DAP Server", daemon=True).start()
+    server.control_panel.run()
+
+
+if __name__ == "__main__":
+    main()
