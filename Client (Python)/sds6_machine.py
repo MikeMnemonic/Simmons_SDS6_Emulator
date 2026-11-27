@@ -157,11 +157,24 @@ class SDS6Machine:
     def running(self):
         return self._run.is_set()
 
-    def shutdown(self):
+    def shutdown(self, timeout=2.0):
+        """Stop the run thread and wait for it (call before closing outputs / saving RAM)."""
         self._quit.set()
         self._run.set()
+        if self._thread is not None and self._thread.is_alive():
+            self._thread.join(timeout)
 
     def _loop(self):
+        try:
+            self._loop_body()
+        except Exception:
+            import traceback
+            traceback.print_exc()
+            self._run.clear()
+            if self.on_stop:
+                self.on_stop('exception')
+
+    def _loop_body(self):
         slice_cycles = 5_000                # 5 ms of emulated time per slice
         anchor = None                       # (wall time, cycle) of the current real-time run
         while not self._quit.is_set():

@@ -11,6 +11,8 @@
 Options:
   --terminal     connect this console to the 6850 UART (31250 baud port): typed lines are
                  sent with CR, UART output is printed - for the SDS6MON test monitor
+  --dip N[,N]    DIP switches SW1 that are ON. Any switch on = external sync mode in the
+                 firmware (it then steps on every timer tick, i.e. 4x fast without a sync source)
   --midi-out [DEVICE]  play the MIDI output on a Windows MIDI device (default: Microsoft GS
                  Wavetable Synth, a General MIDI player: channel 10 = GM drum kit)
   --midi         also print the MIDI output on the console (the panel always shows it)
@@ -77,6 +79,9 @@ def main():
     parser.add_argument("--midi-out", nargs="?", const="", metavar="DEVICE",
                         help="play the MIDI output on a Windows MIDI device (default: the first one, "
                              "Microsoft GS Wavetable Synth); DEVICE = index or part of the name")
+    parser.add_argument("--dip", default="", metavar="N[,N]",
+                        help="DIP switches SW1 that are ON, e.g. --dip 1 (note: the firmware treats any "
+                             "switch on as external sync)")
     parser.add_argument("--fast", action="store_true", help="run as fast as possible")
     parser.add_argument("--paused", action="store_true", help="start paused")
     parser.add_argument("--port", type=int, default=4711, help="DAP WebSocket port")
@@ -102,6 +107,8 @@ def main():
         machine.load_ram(args.ram)
         atexit.register(machine.save_ram, os.path.abspath(args.ram))
     machine.realtime = not args.fast
+    for n in filter(None, args.dip.split(',')):     # $D000: D3 = SW1-1, D2 = SW1-2, D1 = SW1-3; on = 0
+        machine.panel.dip_sync &= ~(1 << (4 - int(n))) & 0xFF
     if args.terminal:
         start_terminal(server)
         server.control_panel.midi_monitor = None   # monitor text, not MIDI
@@ -117,6 +124,7 @@ def main():
 
     Thread(target=server.start, name="SDS6 DAP Server", daemon=True).start()
     server.control_panel.run()
+    machine.shutdown()      # window closed: stop the CPU before the atexit handlers (RAM save, MIDI close)
 
 
 if __name__ == "__main__":

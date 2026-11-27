@@ -13,7 +13,7 @@ in real time (1 MHz NMOS 6502, py65).
 
 `E52_midi.bin` / `F54_midi.bin` are the MIDIEXT build of the master source
 (`Eprom/Reveng/E52_F44`, `tools/build.py` → `build/E52_mod.bin`, `F54_mod.bin`): a note-on per
-drum hit (channel 10, notes 36 38 48 45 43 37 39 42) and SysEx dump/load. The MIDI OUT strip at the bottom of the panel
+drum hit (channel 10; note map chosen on the MIDI mode screen: ENTER 0 = SDS9 36 37 38 39 40 41 42 46, ENTER 2 = General MIDI 36 38 37 50 47 43 42 46) and SysEx dump/load. The MIDI OUT strip at the bottom of the panel
 shows the output; turn MIDI on at idle with **ENTER** then **0** (`1` turns it off):
 
 ```
@@ -27,6 +27,7 @@ With `--midi-out` the notes play on the Windows General MIDI synth (GM drums: 36
 |---|---|
 | `--image FILE` | one 8 KB `$E000-$FFFF` image, or a 64 KB cc65 image |
 | `--terminal` | console ⇄ 6850 UART: typed lines are sent with CR |
+| `--dip N[,N]` | DIP switches SW1 that are ON. The firmware treats **any** switch on as external sync (it then steps on every timer tick: 4x fast without a sync source) |
 | `--midi-out [DEVICE]` | play the MIDI output on a Windows MIDI device - default the built-in **Microsoft GS Wavetable Synth** (General MIDI, channel 10 = drum kit); DEVICE = index or part of the name |
 | `--midi` | also print the MIDI output on the console (the panel's MIDI OUT strip always shows it) |
 | `--ram FILE` | battery-backed RAM, loaded at start and saved on exit (default `sds6_ram.bin`, `--ram ""` for none) |
@@ -56,7 +57,7 @@ A step "hit" is the selected channel button (left column) + a position button.
 | show | **SHOW** (memory map), SHOW PATTERN / SEQ / SONG (numbers used), … NN ENTER, THEN steps through |
 | clear | **CLEAR PATTERN / SEQ / SONG NN ENTER** |
 | tempo readout | **TEMPO** |
-| MIDI on / off | **ENTER 0** / **ENTER 1** |
+| MIDI on (SDS9 notes) / on (General MIDI notes) / off | **ENTER 0** / **ENTER 2** then any key / **ENTER 1** then any key |
 
 Display codes: UN undefined, SP stop, AC all cleared, E2 corrupt memory, E3 sequence/song too
 long, E4 memory full, E5 too many dynamics (shown as "ES"), E6 empty sequence, E7 number 00.

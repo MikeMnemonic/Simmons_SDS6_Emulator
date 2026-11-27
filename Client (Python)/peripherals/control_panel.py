@@ -336,6 +336,12 @@ class SDS6ControlPanel:
         )
         return self._green_led_canvas
 
+    def _click_matrix_led(self, event, cell_size):
+        column = int(event.x // cell_size)
+        row = int(event.y // cell_size)                 # 0 = top row = channel 1
+        if 0 <= column < self.matrix_display.WIDTH and 0 <= row < self.matrix_display.HEIGHT:
+            self.matrix_switch.press_led(column, row)
+
     def _build_matrix(self, parent):
         cell_size = 32
         matrix_body = self._tk.Frame(parent, bg="#000000")
@@ -398,6 +404,12 @@ class SDS6ControlPanel:
             ]
             for row in range(self.matrix_display.HEIGHT)
         ]
+        # Clicking an LED toggles that hit: the same key as holding the row's channel button
+        # and pressing the column's position button.
+        self._matrix_canvas.bind(
+            "<Button-1>",
+            lambda event: self._click_matrix_led(event, cell_size),
+        )
 
         horizontal_frame = self._tk.Frame(matrix_body, bg="#000000")
         horizontal_frame.grid(row=1, column=1)
