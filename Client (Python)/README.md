@@ -34,6 +34,7 @@ With `--midi-out` the notes play on the Windows General MIDI synth (GM drums: 36
 | `--fast` | run flat out (~1.2 MHz here) instead of real time |
 | `--paused` | start paused (wait for the debugger) |
 | `--port N` | DAP WebSocket port (default 4711) |
+| `--host ADDR` | DAP listen address: default `127.0.0.1` (this PC only); `0.0.0.0` lets other machines connect (no authentication - trusted network only) |
 
 Without a RAM file the user memory starts cleared (as after **Clear Clear Pattern Sequence Song**).
 If memory ever shows as corrupt (E2, all LEDs flash on every key), use that key sequence, then ABORT.
@@ -94,6 +95,26 @@ the firmware key handlers and cross-checked against the user manual:
   idle (green inside menus). Probably a manual/firmware revision difference.
 - **Green LED** next to the digits: shown as the right digit's decimal point.
 - The DAP debugger's source-line breakpoints still use a placeholder mapping.
+
+## Remote debugging (DAP over WebSocket)
+
+`ws://<host>:<port>/debug/` - Debug Adapter Protocol messages, each framed as
+`Content-Length: N
+
+{json}` in one WebSocket message. Supported requests:
+
+| Request | Notes |
+|---|---|
+| `initialize` | reports `supportsInstructionBreakpoints`, `supportsReadMemoryRequest` |
+| `launch` | `roms: [{"address": "E000", "data": "<base64>"}, ...]` uploads 4 KB / 8 KB images (or `"path"` for a file on the emulator PC); resets the CPU; `stopOnEntry: false` runs at once |
+| `setInstructionBreakpoints` | `breakpoints: [{"instructionReference": "0xFB14"}]` - address breakpoints; a hit sends a `stopped` event with reason `breakpoint` |
+| `continue`, `pause`, `next` / `stepIn` | run, stop (event `pause`), one instruction (event `step`) |
+| `stackTrace`, `scopes`, `variables` | PC (`instructionPointerReference`), A X Y SP P, cycle / IRQ / NMI counts |
+| `readMemory` | `memoryReference` + `count`: RAM, cartridge and ROM (I/O addresses read as 0, no side effects) |
+| `uartInput`, `disconnect` | type into the 6850; disconnect pauses the CPU |
+
+`setBreakpoints` (source lines) still uses a placeholder line mapping. `tests/test_dap.py` is a
+complete client example: upload, break at MainLoop, inspect, step, run, pause.
 
 ## Tests
 
