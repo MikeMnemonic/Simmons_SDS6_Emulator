@@ -1,7 +1,7 @@
 """Numeric keypad 0-9.
 
-Key codes from the factory digit decoder (sub_F925): column $25 row bit n = digit n (0-7),
-column $26 row $BF = 8, $7F = 9 (keymap.DIGITS).
+Key codes from the factory digit decoder (KeyToDigit / GetDigitOrEnter): column $25 row bit n
+= digit n (1-7), column $26 row $BF = 8, $7F = 9, $DF = 0 (keymap.DIGITS).
 """
 from threading import Lock
 

@@ -40,22 +40,43 @@ With `--midi-out` the notes play on the Windows General MIDI synth (GM drums: 36
 Without a RAM file the user memory starts cleared (as after **Clear Clear Pattern Sequence Song**).
 If memory ever shows as corrupt (E2, all LEDs flash on every key), use that key sequence, then ABORT.
 
+## Single-file Windows exe
+
+```
+.venv\Scripts\python build_exe.py             -> dist\SDS6_Emulator.exe  (about 15 MB)
+.venv\Scripts\python build_exe.py --console   same, with a console window for log output
+```
+
+The exe needs nothing installed. It contains Python, py65, websockets, Tk and the extended MIDI
+firmware (`E52_midi.bin` / `F54_midi.bin`, the `MIDIEXT` build of `E52_F44`: note-on per hit,
+SDS9 / General MIDI note maps, SysEx dump/load). Double-click it to run that firmware:
+
+- MIDI output plays on the Microsoft GS Wavetable Synth (General MIDI) by default; `--no-midi-out`
+  turns it off. Turn MIDI on in the firmware with ENTER at switch-on, then 0 (SDS9 notes) or 2
+  (General MIDI notes).
+- The battery RAM is kept in `sds6_ram.bin` next to the exe.
+- Every command line option works as for `SDS6_Emulator.py`; ROM arguments or `--image` replace
+  the bundled firmware, and the DAP debugger listens on port 4711 as usual.
+
+PyInstaller is only needed to build it (`build_exe.py` installs it into the venv if missing).
+After rebuilding the firmware, copy `E52_F44/build/E52_mod.bin` / `F54_mod.bin` over
+`E52_midi.bin` / `F54_midi.bin` first.
+
 ## Playing the E52/F54 firmware
 
-The E52/F54 key sequences differ from the user manual in places (verified by running them in this
-emulator). Press ABORT first to return to the switch-on state. NN = two digits on the keypad.
+The E52/F54 key sequences are the user manual's (verified by running them in this emulator). Press ABORT first to return to the switch-on state. NN = two digits on the keypad.
 A step "hit" is the selected channel button (left column) + a position button.
 
 | To | Press |
 |---|---|
 | program a new pattern | enter hits straight away, then **STORE PATTERN NN ENTER** |
-| edit pattern NN | **PROG PATTERN NN START** (manual: Enter); LOOP + position = loop line, EXT SH + position = extended short, START + position = rotate, SET DYNAM d + hits = dynamics, CLEAR clears loop line / dynamics / hits |
-| play pattern NN | **PLAY PATTERN NN START** (once) or **LOOP START** |
-| program a sequence | **PLAY SEQ PROG**, PATTERN NN, PATTERN NN, … THEN PATTERN NN … ENTER count TIMES, STOP (adds SP), **STORE SEQ NN ENTER** |
-| edit sequence NN | **PLAY SEQ NN ENTER TEMPO**, then as above |
-| play sequence NN | **PROG SEQ NN START** (once) or **LOOP** |
-| program a song | **PLAY SONG PROG**, SEQ NN, SEQ NN, …, **STORE SONG NN ENTER** |
-| play song NN | **PROG SONG NN ENTER START** |
+| edit pattern NN | **PROG PATTERN NN ENTER**: loads NN and loops it while you edit; step keys toggle hits, LOOP + position = loop line, EXT SH + position = extended short, START + position = rotate, SET DYNAM d + hits = dynamics, TEMPO = x2, CLEAR clears loop line / dynamics / hits, STORE PATTERN NN ENTER saves |
+| play pattern NN | **PLAY PATTERN NN START** (once) or **PLAY PATTERN NN LOOP START** (continuous); while it plays, NN START queues the next pattern |
+| program a sequence | **PROG SEQ PLAY**, PATTERN NN, PATTERN NN, … THEN PATTERN NN … ENTER count TIMES, STOP (adds SP), **STORE SEQ NN ENTER** |
+| edit sequence NN | **PROG SEQ NN ENTER TEMPO**, then as above |
+| play sequence NN | **PLAY SEQ NN START** (once) or **LOOP** |
+| program a song | **PROG SONG PLAY**, SEQ NN, SEQ NN, …, **STORE SONG NN ENTER** |
+| play song NN | **PLAY SONG NN ENTER START** |
 | show | **SHOW** (memory map), SHOW PATTERN / SEQ / SONG (numbers used), … NN ENTER, THEN steps through |
 | clear | **CLEAR PATTERN / SEQ / SONG NN ENTER** |
 | tempo readout | **TEMPO** |
@@ -94,7 +115,8 @@ the firmware key handlers and cross-checked against the user manual:
 
 - **Abort at power-up**: the manual says Abort glows orange; E52/F54 leaves its LED bits off at
   idle (green inside menus). Probably a manual/firmware revision difference.
-- **Green LED** next to the digits: shown as the right digit's decimal point.
+- (Confirmed by the owner) the **extra LED** next to the digits follows the right digit register's
+  DP bit (`$8036` bit 7); the right digit itself shows no decimal point.
 - The DAP debugger's source-line breakpoints still use a placeholder mapping.
 
 ## Remote debugging (DAP over WebSocket)
@@ -131,6 +153,6 @@ upload ROMs (+ .dbg), break at MainLoop by address and by source line, inspect, 
 .venv\Scripts\python -m unittest discover -s tests -v
 ```
 
-Factory firmware: boot, IRQ/NMI rates, PLAY/PATTERN menus, matrix step button, tempo pot.
+Factory firmware: boot, IRQ/NMI rates, PROG/PATTERN menus, matrix step button, tempo pot.
 SDS6MON (if `SDS6MON_BIN` or the SVN build path exists): banner, display rows, switch test,
 cartridge test.

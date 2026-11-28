@@ -13,15 +13,21 @@ Layout: each key column is one 2x2 block of the panel (left to right):
 Columns $00-$1F are the 32 matrix step buttons; the row is the channel (bit 7 = channel 1).
 """
 
-# Numeric keypad (sub_F925): column $25 row bit n = digit n (0-7); column $26 $BF = 8, $7F = 9
-DIGITS = {str(n): (0x25, 0xFF ^ (1 << n), 'fw') for n in range(8)}
+# Numeric keypad (KeyToDigit F925 + GetDigitOrEnter F900):
+#   column $25 row bit n = digit n for n = 1..7
+#   column $26: $7F = 9, $BF = 8, $DF = 0  (GetDigitOrEnter only accepts column-$26 rows with
+#               bits 0-4 set; KeyToDigit returns 0 for $DF)
+#   Row bit 0 ($FE) is NOT a digit: GetDigitOrEnter skips row $FE in every column (in v1 that
+#   row in columns $20-$27 is the "tap" input - the physical keys are unknown).
+DIGITS = {str(n): (0x25, 0xFF ^ (1 << n), 'fw') for n in range(1, 8)}
 DIGITS['8'] = (0x26, 0xBF, 'fw')
 DIGITS['9'] = (0x26, 0x7F, 'fw')
+DIGITS['0'] = (0x26, 0xDF, 'fw')
 
 # Function keys: columns $20-$24, rows $7F/$BF/$DF/$EF (20 keys)
 FUNCTION_KEYS = {
-    'PLAY':            (0x20, 0x7F, 'fw'),   # main loop -> E800 play menu
-    'PROG':            (0x20, 0xDF, 'fw'),   # main loop -> F078 program menu
+    'PROG':            (0x20, 0x7F, 'fw'),   # main loop -> E800 program menu (edit / build)
+    'PLAY':            (0x20, 0xDF, 'fw'),   # main loop -> F078 play menu (START / LOOP)
     'STORE':           (0x20, 0xBF, 'fw'),   # main loop -> F4E1 -> FA92 StorePattern (own red LED $20)
     'SHOW':            (0x20, 0xEF, 'fw'),   # main loop -> F3DD show menu (own red LED $02)
     'CLEAR':           (0x21, 0x7F, 'fw'),   # E064 clear menu: red + PATTERN/SEQ/SONG green ($95)

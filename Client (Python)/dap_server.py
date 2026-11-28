@@ -25,7 +25,7 @@ class SDS6DebugServer:
     the control panel views read the panel I/O and press real key codes.
     """
 
-    def __init__(self, host='127.0.0.1', port=4711):
+    def __init__(self, host='127.0.0.1', port=4711, board='rev2', slot='pack', midi_expansion=True):
         self.host = host
         self.port = port
         self.client_socket = None
@@ -37,7 +37,8 @@ class SDS6DebugServer:
         self.uart_echo = None               # callback(byte) for a local terminal
         self.midi = MidiMonitor()           # MIDI OUT decoder, shown on the control panel
 
-        self.machine = SDS6Machine(uart_output=self._uart_output)
+        self.machine = SDS6Machine(uart_output=self._uart_output, board=board, slot=slot,
+                                   midi_expansion=midi_expansion)
         self.machine.on_stop = self._on_machine_stop
         panel = self.machine.panel
         self.display = LedMatrixDisplay(panel)

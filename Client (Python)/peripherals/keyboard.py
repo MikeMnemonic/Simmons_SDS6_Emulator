@@ -5,7 +5,7 @@ LEDs: LED register = key column - $20 ($8030-$8034). Each register holds 4 keys 
 pairs, slot 0..3 = row $7F/$BF/$DF/$EF; red = bit 7-2*slot, green = bit 6-2*slot.
 Derived from the firmware and checked against the manual: power-up shows exactly 8 greens
 (PROG PLAY CLEAR STORE SHOW TEMPO DUMP LOAD: $55,$40,$00,$10,$14), the pressed key turns
-red (PLAY $80, STORE $20, SHOW $02, PROG+SEQ $08/$08) and the next options are green.
+red (PROG $80, STORE $20, SHOW $02, PLAY+SEQ $08/$08) and the next options are green.
 """
 from threading import Lock
 

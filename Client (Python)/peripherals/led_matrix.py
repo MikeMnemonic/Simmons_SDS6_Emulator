@@ -17,3 +17,8 @@ class LedMatrixDisplay:
     @property
     def columns(self):
         return self.panel.matrix_columns(persist=True)     # as the eye sees the flashing scan line
+
+    @property
+    def dim(self):
+        """Per column: bits lit only dimly (the firmware flashes the loop line at ~14 % duty)."""
+        return self.panel.matrix_dim()

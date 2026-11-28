@@ -10,14 +10,27 @@
   $A000-$BFFF  EPROM mirror;  $A400-$A403 are written once at reset (expansion device)
   $E000-$EFFF  EPROM U20,  $F000-$FFFF EPROM U21 (vectors)
 Reading a missing cartridge block returns the high address byte (floating bus).
+
+Hardware options (to try one ROM on different units):
+  board           'rev2' (default, MIDI main board) or 'rev1': $4000-$7FFF is a mirror of
+                  $0000-$3FFF (RAM + cartridge) - per the main schematic's link note
+  slot            what is in the cartridge slot: 'pack' (memory pack, 4 x 2K RAM, default),
+                  'midi' (a 6850 board decoded at $2000-$21FF only: ~OFF_RAM_20, A9=A10=0) or
+                  'empty'
+  midi_expansion  Rev2: the MIDI expansion PCB's 6850 at $7000/$7001 is fitted (default True)
+Unconnected addresses read the high address byte (the 6502's floating bus).
 """
 
 
 class SDS6Bus:
-    def __init__(self, panel, via, acia):
+    def __init__(self, panel, via, acia, board='rev2', slot='pack', midi_expansion=True):
+        if board not in ('rev1', 'rev2') or slot not in ('pack', 'midi', 'empty'):
+            raise ValueError(f'bad hardware option board={board!r} slot={slot!r}')
+        self.board, self.slot = board, slot
+        self.expansion_acia = midi_expansion and board == 'rev2'
         self.ram = bytearray(0x2000)
         self.cart = bytearray(0x2000)
-        self.cart_present = [True, True, True, True]
+        self.cart_present = [slot == 'pack'] * 4
         self.rom = bytearray([0xFF] * 0x2000)
         self.panel = panel
         self.via = via
@@ -34,12 +47,16 @@ class SDS6Bus:
         if a < 0x2000:
             return self.ram[a]
         if a < 0x4000:
+            if self.slot == 'midi':
+                return self.acia.read(a & 1) if a < 0x2200 else a >> 8
             block = (a - 0x2000) >> 11
             return self.cart[a - 0x2000] if self.cart_present[block] else a >> 8
         if a < 0x8000:
-            if (a & 0xFFFE) == 0x7000:
+            if self.board == 'rev1':
+                return self[a - 0x4000]             # Rev1: mirror of $0000-$3FFF
+            if self.expansion_acia and (a & 0xFFFE) == 0x7000:
                 return self.acia.read(a & 1)
-            return 0xFF
+            return a >> 8
         if self._is_via(a):
             return self.via.read(a & 0x0F)
         sel = (a >> 12) & 0x03                  # A13:A12 (U2)
@@ -57,12 +74,19 @@ class SDS6Bus:
             self.ram[a] = v
             return
         if a < 0x4000:
+            if self.slot == 'midi':
+                if a < 0x2200:
+                    self.acia.write(a & 1, v)
+                return
             block = (a - 0x2000) >> 11
             if self.cart_present[block]:
                 self.cart[a - 0x2000] = v
             return
         if a < 0x8000:
-            if (a & 0xFFFE) == 0x7000:
+            if self.board == 'rev1':
+                self[a - 0x4000] = v                # Rev1: mirror of $0000-$3FFF
+                return
+            if self.expansion_acia and (a & 0xFFFE) == 0x7000:
                 self.acia.write(a & 1, v)
             return
         if a >= 0xE000:

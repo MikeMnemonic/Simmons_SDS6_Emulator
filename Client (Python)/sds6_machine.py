@@ -24,14 +24,15 @@ CLEARED_HEADER = (0x0200, bytes([0xA5, 0x00, 0x58, 0x04]))
 
 
 class SDS6Machine:
-    def __init__(self, uart_output=None):
+    def __init__(self, uart_output=None, board='rev2', slot='pack', midi_expansion=True):
         self.mpu = None
         clock = lambda: self.mpu.processorCycles if self.mpu else 0
         self.panel = PanelIO(clock)
         self.via = Via6522(clock)
         self.via.on_dac_write = self.panel.dac_written
         self.acia = Uart6850(clock, output_callback=uart_output)
-        self.bus = SDS6Bus(self.panel, self.via, self.acia)
+        self.bus = SDS6Bus(self.panel, self.via, self.acia, board=board, slot=slot,
+                           midi_expansion=midi_expansion)
         self.clear_user_memory()            # a freshly cleared unit, not "CORRUPT"
         self.mpu = MPU(memory=self.bus)
         self.breakpoints = set()

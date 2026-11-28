@@ -7,6 +7,12 @@
                                                     or --dbg FILE here)
   python dap_client.py continue | pause
   python dap_client.py mem 0060 16                  dump memory (hex address, byte count)
+  python dap_client.py send "N01"                   type into the 6850 UART (+ CR) and print the reply
+                                                    (e.g. the SDS6MON monitor; --wait = seconds to listen, default 2)
+  python dap_client.py loadsyx demo/sds6_demo.syx   SysEx load (MIDIEXT firmware, sequencer stopped): announce;
+                                                    the display prompts 0, 1, 2: answer with PATTERN, SEQ, SONG
+                                                    (as for a cartridge load); the dump is sent on "ready";
+                                                    then RESET after "AC" (--wait = seconds for the keys, default 60)
 
 Options: --url ws://HOST:PORT/debug/ (default ws://127.0.0.1:4711/debug/), --wait SECONDS
 (break: how long to wait, default 300), --dbg FILE (send a cc65 .dbg with the attach),
@@ -22,6 +28,8 @@ import sys
 import time
 
 from websockets.sync.client import connect
+
+SX_HDR = bytes([0xF0, 0x7D, 0x53])     # MIDIEXT SysEx: non-commercial ID, device 'S'
 
 
 class Dap:
@@ -85,10 +93,10 @@ def label_address(lbl_file, name):
 
 def main():
     ap = argparse.ArgumentParser(description='SDS6 emulator debug client (DAP over WebSocket)')
-    ap.add_argument('command', choices=['info', 'break', 'continue', 'pause', 'mem'])
+    ap.add_argument('command', choices=['info', 'break', 'continue', 'pause', 'mem', 'send', 'loadsyx'])
     ap.add_argument('args', nargs='*')
     ap.add_argument('--url', default='ws://127.0.0.1:4711/debug/')
-    ap.add_argument('--wait', type=float, default=300)
+    ap.add_argument('--wait', type=float, default=None)
     ap.add_argument('--dbg', help='cc65 .dbg file to send with the attach')
     ap.add_argument('--lbl', help='ld65 label file (-Ln) to look up label names')
     ap.add_argument('--keep', action='store_true', help='leave the breakpoint set after the break')
@@ -122,6 +130,45 @@ def main():
             for i in range(0, len(data), 16):
                 print(f'{addr + i:04X}: ' + ' '.join(f'{b:02X}' for b in data[i:i + 16]))
 
+        elif a.command == 'send':
+            # '\e' in the text = ESC (e.g. to leave an SDS6MON test); CR is added unless it ends with ESC
+            text = ' '.join(a.args).replace(chr(92) + 'e', chr(27))
+            d.request('uartInput', {'data': text if text.endswith(chr(27)) else text + chr(13)})
+            out, end = [], time.time() + (a.wait if a.wait is not None else 2.0)
+            while time.time() < end:
+                try:
+                    d.events.append(d._recv(max(0.05, end - time.time())))
+                except TimeoutError:
+                    break
+            for e in d.events:
+                if e.get('event') == 'output' and e['body'].get('category') == 'console':
+                    out.append(e['body']['output'])
+            text_out = ''.join(out).replace(chr(13) + chr(10), chr(10)).replace(chr(13), chr(10))
+            print(text_out)
+
+        elif a.command == 'loadsyx':
+            if not a.args:
+                raise SystemExit('loadsyx needs a .syx file')
+            dump = open(a.args[0], 'rb').read()
+            if not dump.startswith(SX_HDR + b'\x02') or dump[-1] != 0xF7:
+                raise SystemExit(f'{a.args[0]} is not an SDS6 dump (F0 7D 53 02 ... F7)')
+            d.request('uartInput', {'data': (SX_HDR + b'\x04\xF7').decode('latin-1')})   # load announce
+            print('announced - answer the 0 / 1 / 2 prompts with PATTERN, SEQ, SONG ...', flush=True)
+            rx, end = '', time.time() + (a.wait if a.wait is not None else 60.0)
+            ready = (SX_HDR + b'\x03\xF7').decode('latin-1')
+            while ready not in rx:
+                try:
+                    e = d._recv(max(0.05, end - time.time()))
+                except TimeoutError:
+                    raise SystemExit('no "ready" from the SDS6 (stopped? PATTERN SEQ SONG pressed at the prompts?)')
+                if e.get('event') == 'output' and e['body'].get('category') == 'console':
+                    rx += e['body']['output']
+            d.request('uartInput', {'data': dump.decode('latin-1')})
+            secs = len(dump) * 320 / 1e6
+            print(f'ready - sending {len(dump)} bytes (about {secs:.1f} s of MIDI) ...', flush=True)
+            time.sleep(secs + 0.5)
+            print('done - the display should show AC (ok) or EF (failed); then press RESET')
+
         elif a.command == 'break':
             if not a.args:
                 raise SystemExit('break needs an address, a label (with --lbl) or file:line')
@@ -141,9 +188,10 @@ def main():
                                {'breakpoints': [{'instructionReference': f'0x{addr:04X}'}]})['breakpoints'][0]
                 print(f"breakpoint at {bp['instructionReference']}")
                 clear = ('setInstructionBreakpoints', {'breakpoints': []})
-            print(f'waiting up to {a.wait:.0f} s ...', flush=True)
+            wait = a.wait if a.wait is not None else 300
+            print(f'waiting up to {wait:.0f} s ...', flush=True)
             try:
-                stop = d.wait_stopped(a.wait)
+                stop = d.wait_stopped(wait)
             except TimeoutError:
                 d.request(*clear)
                 raise SystemExit('no break (breakpoint removed, CPU still running)')

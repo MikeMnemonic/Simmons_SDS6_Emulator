@@ -52,7 +52,7 @@ class FactoryFirmware(unittest.TestCase):
         self.assertEqual(self.led(0), 0x55)                        # MainInit LED pattern (E035)
 
     def test_play_pattern_keys(self):
-        press(self.m, 'PLAY')                                      # $20/$7F -> E800
+        press(self.m, 'PROG')                                      # $20/$7F -> E800
         self.assertEqual(self.led(0), 0x80)
         press(self.m, 'PATTERN')                                   # $21/$BF -> E847
         self.assertEqual(self.led(0), 0x90)
@@ -66,13 +66,27 @@ class FactoryFirmware(unittest.TestCase):
         self.assertEqual(lit(kb.green_leds),
                          {'PROG', 'PLAY', 'CLEAR', 'STORE', 'SHOW', 'TEMPO', 'DUMP', 'LOAD'})
         self.assertEqual(lit(kb.red_leds), set())
-        for key in ('PLAY', 'SHOW', 'CLEAR'):              # the pressed key turns red
+        for key in ('PROG', 'SHOW', 'CLEAR'):              # the pressed key turns red
             press(self.m, 'ABORT')
             press(self.m, key)
             self.assertIn(key, lit(kb.red_leds), key)
         press(self.m, 'ABORT')
-        press(self.m, 'PLAY')                              # PLAY offers PATTERN SEQ SONG (+ ABORT)
+        press(self.m, 'PROG')                              # PROG offers PATTERN SEQ SONG (+ ABORT)
         self.assertTrue({'PATTERN', 'SEQ', 'SONG', 'ABORT'} <= lit(kb.green_leds))
+
+    def test_keypad_901_loads_pattern_01(self):
+        """Keypad 0 is column $26 row $DF: 9-0-1 scrolls to 01 (PROG PATTERN NN ENTER = edit NN)."""
+        m = self.m
+        m.panel.press(*keymap.matrix_key(0, 1))                   # pattern 01: channel 1, step 1
+        m.run_cycles(300 * MS)
+        for k in ('STORE', 'PATTERN', '0', '1', 'ENTER', 'ABORT'):
+            press(m, k, 400)
+        self.assertEqual(m.bus.ram[0x40], 0x00)                  # matrix cleared by ABORT
+        for k in ('PROG', 'PATTERN', '9', '0', '1'):
+            press(m, k, 400)
+        self.assertEqual((m.bus.ram[0x11], m.bus.ram[0x12]), (0, 1))   # MS/LS digit: 01
+        press(m, 'ENTER', 400)
+        self.assertEqual(m.bus.ram[0x40], 0x80)                  # pattern 01 loaded
 
     def test_matrix_step_button(self):
         self.m.panel.press(*keymap.matrix_key(5, 1))               # step 6, channel 1
@@ -112,6 +126,76 @@ class MidiExtFirmware(unittest.TestCase):
         # give two different notes
         notes = {out[i + 1] for i in range(len(out) - 2) if out[i] == 0x99 and out[i + 2] == 0x28}
         self.assertEqual(len(notes), 2, notes)
+
+
+E52_CART, F54_CART = os.path.join(ROOT, 'E52_cart.bin'), os.path.join(ROOT, 'F54_cart.bin')
+
+
+@unittest.skipUnless(os.path.exists(E52_CART), 'CART ROMs not found')
+class MidiCartridgeBoard(unittest.TestCase):
+    """CART build: 6850 on a board in the cartridge slot ($2000), found by a presence check.
+    The same ROM must run on Rev1 and Rev2 main boards, with the MIDI board, a memory pack or
+    an empty slot - MIDI only when the board is there, never a hang."""
+
+    def machine(self, board, slot):
+        out = bytearray()
+        m = SDS6Machine(uart_output=out.append, board=board, slot=slot, midi_expansion=False)
+        m.load_rom(E52_CART, 0xE000)
+        m.load_rom(F54_CART, 0xF000)
+        m.reset()
+        m.run_cycles(1500 * MS)
+        return m, out
+
+    def play(self, m):
+        """MIDI on, two hits, run 3 s: return the distinct scan line positions seen."""
+        press(m, 'ENTER')
+        press(m, '0')
+        m.panel.press(*keymap.matrix_key(0, 1))
+        m.run_cycles(300 * MS)
+        m.panel.press(*keymap.matrix_key(8, 2))
+        seen = set()
+        for _ in range(30):
+            m.run_cycles(100 * MS)
+            seen.update(c for c, v in enumerate(m.panel.matrix_columns()) if v == 0xFF)
+        return seen
+
+    def notes(self, out):
+        return {out[i + 1] for i in range(len(out) - 2) if out[i] == 0x99}
+
+    def test_midi_board_on_rev2_and_rev1(self):
+        for board in ('rev2', 'rev1'):
+            m, out = self.machine(board, 'midi')
+            self.assertFalse(m.bus.ram[0xF9] & 0x80, f'{board}: ACIA not found')
+            seen = self.play(m)
+            self.assertGreater(len(seen), 5, f'{board}: sequencer not running')
+            self.assertEqual(len(self.notes(out)), 2, f'{board}: note-ons {self.notes(out)}')
+
+    def test_memory_pack_no_midi_no_hang_no_corruption(self):
+        for board in ('rev2', 'rev1'):
+            m, out = self.machine(board, 'pack')
+            m.bus.cart[0x1000:0x1002] = b'\x11\x22'          # cartridge $3000 (= $7000 on Rev1)
+            self.assertTrue(m.bus.ram[0xF9] & 0x80, f'{board}: memory pack taken for an ACIA')
+            seen = self.play(m)
+            self.assertGreater(len(seen), 5, f'{board}: sequencer not running (hang?)')
+            self.assertEqual(out, bytearray(), f'{board}: MIDI output without an ACIA')
+            self.assertEqual(bytes(m.bus.cart[0x1000:0x1002]), b'\x11\x22', f'{board}: cartridge corrupted')
+            self.assertEqual(m.bus.cart[0], 0x00, f'{board}: probe byte at $2000 not cleared')
+
+    def test_memory_pack_dump_still_works(self):
+        m, _ = self.machine('rev2', 'pack')
+        m.panel.press(*keymap.matrix_key(0, 1))
+        m.run_cycles(300 * MS)
+        for k in ('STORE', 'PATTERN', '0', '1', 'ENTER', 'ABORT', 'DUMP', 'PATTERN', 'SEQ', 'SONG'):
+            press(m, k, 500)
+        m.run_cycles(4000 * MS)
+        self.assertEqual(bytes(m.bus.cart[0x201:0x2000]), bytes(m.bus.ram[0x201:0x2000]))
+        self.assertEqual(m.bus.cart[0x200], 0xA5)                # $2200 marker
+
+    def test_empty_slot(self):
+        m, out = self.machine('rev1', 'empty')
+        self.assertTrue(m.bus.ram[0xF9] & 0x80)
+        self.assertGreater(len(self.play(m)), 5)
+        self.assertEqual(out, bytearray())
 
 
 @unittest.skipUnless(os.path.exists(SDS6MON), 'SDS6MON image not found')

@@ -15,6 +15,12 @@ from threading import Lock
 
 HOLD_CYCLES = 120_000            # a GUI key press is held 120 ms
 HOLD_OFF_CYCLES = 16_000         # bridge an LED "off" gap up to 16 ms (see PanelIO.visible)
+MATRIX_HOLD_OFF_CYCLES = 25_000  # matrix: up to 25 ms (the scan cursor is off up to ~15 ms)
+DIM_DUTY = 0.30                  # a flashing matrix LED on less than this is drawn dim
+DIM_RECENT_CYCLES = 25_000       # ... while it has flashed within the last 25 ms
+DIM_STEADY_CYCLES = 750_000      # ... and has kept flashing in place for 0.75 s (loop line); the
+                                 #     scan cursor moves on every step (<= ~250 ms at the slowest tempo)
+FLASH_GAP_CYCLES = 40_000        # an off span longer than this ends a run of flashes
 
 
 class PanelIO:
@@ -28,6 +34,11 @@ class PanelIO:
         # a rising bit elsewhere in the same group (matrix / LEDs) means the light has moved,
         # so the other holds are dropped at once - no doubled scan line.
         self._held = {}
+        # Matrix LED brightness from the duty cycle: per (offset, bit) the last on / off span.
+        # The firmware flashes the loop line at a low duty (dim on the real LEDs). The scan
+        # cursor can flash at a low duty too, but it moves on every step: only a low-duty flash
+        # that stays in place for DIM_STEADY_CYCLES is drawn dim.
+        self._flash = {}    # (offset, bit) -> [rise, fall, on_span, off_span, run_start]
         self._strobe_at = -10
         self.driven_column = None
         self._keys = []                         # [start_cycle, end_cycle, column, rows]
@@ -53,14 +64,30 @@ class PanelIO:
         self.display[offset] = value
         if old == value:
             return
+        moved = True
+        if offset < 0x30:
+            # matrix: only a light that starts here after a long dark spell has moved; the
+            # repeated flashes of the loop line or a multiplexed hit must not drop the cursor
+            moved = bool(self._track_flash(offset, old, value, now))
         held = self._held
         rose = value & ~old
-        if rose:
+        if rose and moved:
             group = offset >= 0x30                      # matrix $10-$2F | LED registers $30-$37
             for other in [o for o in held if o != offset and (o >= 0x30) == group]:
-                del held[other]                         # the light moved: forget the old place
-            if offset in held:
-                held[offset][0] &= ~value
+                if group:
+                    del held[other]                     # the light moved: forget the old place
+                else:                                   # matrix: only lights that arrived lately
+                    keep = 0                            # (the cursor), not steady hits / loop line
+                    for bit in range(8):
+                        rec = self._flash.get((other, bit))
+                        if held[other][0] >> bit & 1 and rec and now - rec[4] >= DIM_STEADY_CYCLES:
+                            keep |= 1 << bit
+                    if keep:
+                        held[other][0] = keep
+                    else:
+                        del held[other]
+        if rose and offset in held:
+            held[offset][0] &= ~value
         fell = old & ~value
         if fell:
             h = held.get(offset)
@@ -71,11 +98,57 @@ class PanelIO:
                 held[offset] = [fell, now]
 
     def visible(self, offset):
-        """Displayed bits plus those that went off less than one blink gap ago (for the GUI)."""
+        """Displayed bits plus those that went off less than one blink gap ago (for the GUI),
+        plus matrix bits that keep flashing at a low duty (drawn dim, see dim_bits)."""
         h = self._held.get(offset)
-        if h and self.clock() - h[1] < HOLD_OFF_CYCLES:
-            return self.display[offset] | h[0]
-        return self.display[offset]
+        bits = self.display[offset]
+        if offset < 0x30:
+            if h and self.clock() - h[1] < MATRIX_HOLD_OFF_CYCLES:
+                bits |= h[0]
+            bits |= self.dim_bits(offset)
+        elif h and self.clock() - h[1] < HOLD_OFF_CYCLES:
+            bits |= h[0]
+        return bits
+
+    def _track_flash(self, offset, old, value, now):
+        """Update the per-bit flash records; return the bits that start a new run of flashes."""
+        changed = old ^ value
+        new_run = 0
+        for bit in range(8):
+            mask = 1 << bit
+            if not changed & mask:
+                continue
+            rec = self._flash.get((offset, bit))
+            if rec is None:
+                rec = self._flash[(offset, bit)] = [None, None, None, None, now]
+                if value & mask:
+                    new_run |= mask
+            if value & mask:                            # rising
+                if rec[1] is not None:
+                    rec[3] = now - rec[1]               # off span
+                    if rec[3] > FLASH_GAP_CYCLES:
+                        rec[4] = now                    # a new run of flashes
+                        new_run |= mask
+                rec[0] = now
+            else:                                       # falling
+                if rec[0] is not None:
+                    rec[2] = now - rec[0]               # on span
+                rec[1] = now
+        return new_run
+
+    def dim_bits(self, offset):
+        """Matrix bits flashing in place with an on-duty below DIM_DUTY (the loop line)."""
+        now = self.clock()
+        bits = 0
+        for bit in range(8):
+            rec = self._flash.get((offset, bit))
+            if not rec or rec[0] is None or rec[2] is None or rec[3] is None:
+                continue
+            if now - rec[0] > DIM_RECENT_CYCLES or now - rec[4] < DIM_STEADY_CYCLES:
+                continue                                # not flashing any more / not (yet) in place
+            if rec[2] / (rec[2] + rec[3]) < DIM_DUTY:
+                bits |= 1 << bit
+        return bits
 
     def read_rows(self, port):
         """port = address & $0C: $08 columns 0-$0F, $04 columns $10-$1F, $00 columns $20-$27."""
@@ -124,6 +197,10 @@ class PanelIO:
             return {(c, r) for s, e, c, r in self._keys if s <= now < e}
 
     # -------------------------------------------------------------- views for the GUI
+    def matrix_dim(self):
+        """Per matrix column: the bits to draw dim (low-duty flashing, e.g. the loop line)."""
+        return [self.dim_bits(0x10 + i) for i in range(16)] + [self.dim_bits(0x20 + i) for i in range(16)]
+
     def matrix_columns(self, persist=False):
         get = self.visible if persist else self.display.__getitem__
         return [get(0x10 + i) for i in range(16)] + [get(0x20 + i) for i in range(16)]

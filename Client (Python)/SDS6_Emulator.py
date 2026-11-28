@@ -11,6 +11,9 @@
 Options:
   --terminal     connect this console to the 6850 UART (31250 baud port): typed lines are
                  sent with CR, UART output is printed - for the SDS6MON test monitor
+  --board rev1|rev2  main board (default rev2; rev1: $4000-$7FFF mirrors RAM + cartridge)
+  --slot pack|midi|empty  cartridge slot: memory pack (default), MIDI board (6850 at $2000), empty
+  --no-midi-expansion  Rev2 without the MIDI expansion PCB's 6850 at $7000
   --dip N[,N]    DIP switches SW1 that are ON. Any switch on = external sync mode in the
                  firmware (it then steps on every timer tick, i.e. 4x fast without a sync source)
   --midi-out [DEVICE]  play the MIDI output on a Windows MIDI device (default: Microsoft GS
@@ -23,6 +26,10 @@ Options:
   --dbg FILE     cc65 debug file for source line breakpoints (e.g. E52_F44/build/SDS6_E52F54_mod.dbg)
   --port N       DAP WebSocket port (default 4711)
   --host ADDR    DAP listen address (default 127.0.0.1; 0.0.0.0 for remote debugging)
+
+Single-file distribution (build_exe.py -> dist/SDS6_Emulator.exe): the exe contains the MIDIEXT
+ROMs (E52_midi.bin / F54_midi.bin) and runs them when no ROMs are given. It keeps the battery RAM
+in sds6_ram.bin next to the exe and plays MIDI on the GM synth unless --no-midi-out is given.
 """
 import argparse
 import atexit
@@ -31,6 +38,14 @@ import sys
 from threading import Thread
 
 from dap_server import SDS6DebugServer
+
+FROZEN = getattr(sys, 'frozen', False)               # running as the PyInstaller exe
+BUNDLED_ROMS = ('E52_midi.bin', 'F54_midi.bin')      # MIDIEXT build, packed into the exe
+
+
+def bundled(name):
+    """Path of a file packed into the exe (or next to this script when run from source)."""
+    return os.path.join(getattr(sys, '_MEIPASS', os.path.dirname(os.path.abspath(__file__))), name)
 
 
 def load_image(server, path):
@@ -75,12 +90,22 @@ def main():
     parser.add_argument("rom1", nargs="?", help="EPROM U20 image, 4 KB ($E000)")
     parser.add_argument("rom2", nargs="?", help="EPROM U21 image, 4 KB ($F000)")
     parser.add_argument("--image", help="8 KB $E000-$FFFF image (or 64 KB cc65 image)")
-    parser.add_argument("--ram", default="sds6_ram.bin", help="battery-backed RAM file")
+    default_ram = (os.path.join(os.path.dirname(sys.executable), "sds6_ram.bin") if FROZEN
+                   else "sds6_ram.bin")
+    parser.add_argument("--ram", default=default_ram, help="battery-backed RAM file")
     parser.add_argument("--terminal", action="store_true", help="console <-> 6850 UART")
     parser.add_argument("--midi", action="store_true", help="also print the MIDI output on the console")
     parser.add_argument("--midi-out", nargs="?", const="", metavar="DEVICE",
                         help="play the MIDI output on a Windows MIDI device (default: the first one, "
                              "Microsoft GS Wavetable Synth); DEVICE = index or part of the name")
+    parser.add_argument("--no-midi-out", action="store_true",
+                        help="exe: do not play the MIDI output (it is on by default in the exe)")
+    parser.add_argument("--board", choices=["rev2", "rev1"], default="rev2",
+                        help="main board: rev2 (MIDI, default) or rev1 ($4000-$7FFF mirrors RAM/cartridge)")
+    parser.add_argument("--slot", choices=["pack", "midi", "empty"], default="pack",
+                        help="cartridge slot: memory pack (default), MIDI board (6850 at $2000) or empty")
+    parser.add_argument("--no-midi-expansion", action="store_true",
+                        help="Rev2 without the MIDI expansion PCB's 6850 at $7000")
     parser.add_argument("--dip", default="", metavar="N[,N]",
                         help="DIP switches SW1 that are ON, e.g. --dip 1 (note: the firmware treats any "
                              "switch on as external sync)")
@@ -93,8 +118,13 @@ def main():
                         help="DAP listen address (default local only; 0.0.0.0 = reachable from other "
                              "machines - no authentication, use on a trusted network only)")
     args = parser.parse_args()
+    if FROZEN and not (args.image or args.rom1 or args.rom2):
+        args.rom1, args.rom2 = (bundled(n) for n in BUNDLED_ROMS)
+    if FROZEN and args.midi_out is None and not args.no_midi_out:
+        args.midi_out = ""                            # the exe plays on the GM synth by default
 
-    server = SDS6DebugServer(host=args.host, port=args.port)
+    server = SDS6DebugServer(host=args.host, port=args.port, board=args.board, slot=args.slot,
+                             midi_expansion=not args.no_midi_expansion)
     machine = server.machine
 
     if args.image:

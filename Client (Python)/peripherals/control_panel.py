@@ -513,10 +513,17 @@ class SDS6ControlPanel:
 
         with self.matrix_display._lock:
             columns = list(self.matrix_display.columns)
+            dim = list(self.matrix_display.dim)
         for row in range(self.matrix_display.HEIGHT):
             bit = self.matrix_display.HEIGHT - 1 - row
             for column in range(self.matrix_display.WIDTH):
-                colour = "#ff3030" if columns[column] & (1 << bit) else "#602020"
+                mask = 1 << bit
+                if not columns[column] & mask:
+                    colour = "#602020"                 # off
+                elif dim[column] & mask:
+                    colour = "#a03030"                 # low-duty flash (loop line)
+                else:
+                    colour = "#ff3030"                 # hit / scan line
                 self._matrix_canvas.itemconfigure(
                     self._matrix_leds[row][column], fill=colour
                 )
