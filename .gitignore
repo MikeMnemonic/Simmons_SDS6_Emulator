@@ -1,3 +1,5 @@
 .venv/
 __pycache__/
 sds6_ram.bin
+build/
+dist/
