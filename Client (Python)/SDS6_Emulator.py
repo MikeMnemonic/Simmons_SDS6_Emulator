@@ -9,8 +9,9 @@
         (a 64 KB cc65 image is accepted too: $E000-$FFFF is used)
 
 Options:
-  --terminal     connect this console to the 6850 UART (31250 baud port): typed lines are
-                 sent with CR, UART output is printed - for the SDS6MON test monitor
+  --terminal     connect this console to the 6850 UART (31250 baud port) - for the SDS6MON test
+                 monitor: each key is sent as it is pressed (Esc included) with local echo, UART
+                 output is printed (stdin redirected / not Windows: lines, each sent with CR)
   --board rev1|rev2  main board (default rev2; rev1: $4000-$7FFF mirrors RAM + cartridge)
   --slot pack|midi|empty  cartridge slot: memory pack (default), MIDI board (6850 at $2000), empty
   --no-midi-expansion  Rev2 without the MIDI expansion PCB's 6850 at $7000
@@ -60,12 +61,41 @@ def load_image(server, path):
 
 
 def start_terminal(server):
-    server.uart_echo = lambda b: (sys.stdout.write(chr(b) if b != 0x0D else '\n'), sys.stdout.flush())
+    """Console <-> 6850 UART. On a Windows console every key is sent as it is pressed (Enter = CR,
+    Esc = $1B, Backspace = $08), with local echo since SDS6MON does not echo; arrow / function
+    keys are ignored. Elsewhere (or with stdin redirected) whole lines are sent, each with a CR."""
+    def show(text):
+        sys.stdout.write(text)
+        sys.stdout.flush()
 
-    def reader():
+    server.uart_echo = lambda b: show(chr(b) if b != 0x0D else '\n')
+    try:
+        import msvcrt
+    except ImportError:
+        msvcrt = None
+
+    def keys():
+        while True:
+            ch = msvcrt.getwch()
+            if ch in ('\x00', '\xe0'):              # arrow / function key: second code follows
+                msvcrt.getwch()
+                continue
+            if ord(ch) > 0x7F:
+                continue
+            server.provide_uart_input(ch)
+            if ch == '\r':                          # local echo
+                show('\n')
+            elif ch == '\x08':
+                show('\b \b')
+            elif ch >= ' ':
+                show(ch)
+
+    def lines():
         for line in sys.stdin:
             server.provide_uart_input(line.rstrip('\r\n') + '\r')
-    Thread(target=reader, name='UART terminal', daemon=True).start()
+
+    per_key = msvcrt is not None and sys.stdin is not None and sys.stdin.isatty()
+    Thread(target=keys if per_key else lines, name='UART terminal', daemon=True).start()
 
 
 def start_midi_monitor(server):

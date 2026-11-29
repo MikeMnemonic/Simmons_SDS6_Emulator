@@ -13,6 +13,7 @@ sys.path.insert(0, os.path.dirname(HERE))
 
 from sds6_machine import SDS6Machine                      # noqa: E402
 from peripherals import keymap                            # noqa: E402
+from peripherals.sds6_bus import SDS6Bus                  # noqa: E402
 from peripherals.seven_segment import sds6_to_panel       # noqa: E402
 
 ROOT = os.path.dirname(HERE)
@@ -226,6 +227,22 @@ class TestMonitor(unittest.TestCase):
         self.type('\x1b', 300)
         self.assertEqual(cols, [0x80] * 32)                        # first step: top row
 
+    def test_2a_rows_change_cleanly(self):
+        """Each rows-test step reaches every column at once (DisplayFlush), and the panel's
+        blink bridging does not show two rows in one column: no mixed frame lasts > 1 ms."""
+        self.type('N01', 0)
+        clean = {bytes([1 << b] * 32) for b in range(8)} | {bytes([0xFF] * 32), bytes(32)}
+        run = worst = 0
+        for _ in range(3000):                                       # > one full pass
+            self.m.run_cycles(1 * MS)
+            if bytes(self.m.panel.matrix_columns(persist=True)) in clean:
+                run = 0
+            else:
+                run += 1
+                worst = max(worst, run)
+        self.type('\x1b', 300)
+        self.assertLessEqual(worst, 1)
+
     def test_3_switches(self):
         self.type('N05', 300)
         n = len(self.out)
@@ -240,6 +257,249 @@ class TestMonitor(unittest.TestCase):
         self.assertIn('Chip select: OK', out)
         self.assertEqual(self.m.panel.led_register(5), 0x67)       # "P"
         self.assertEqual(sds6_to_panel(0x67), 0b1110011)           # segments a b e f g
+
+
+class FaultBus(SDS6Bus):
+    """SDS6Bus with stuck RAM bits (address -> (and_mask, or_mask), applied on read) and a count
+    of writes that reach the VIA through a mirror address (anything but $8080-$808F)."""
+
+    def __getitem__(self, a):
+        v = SDS6Bus.__getitem__(self, a)
+        f = self.faults.get(a)
+        return (v & f[0]) | f[1] if f else v
+
+    def __setitem__(self, a, v):
+        if a >= 0x8000 and self._is_via(a) and (a & 0xFFF0) != 0x8080:
+            self.via_mirror_writes += 1
+        SDS6Bus.__setitem__(self, a, v)
+
+
+SEG_DIGITS = {0x7E: '0', 0x30: '1', 0x6D: '2', 0x79: '3', 0x33: '4', 0x5B: '5', 0x5F: '6', 0x70: '7',
+              0x7F: '8', 0x73: '9', 0x77: 'A', 0x1F: 'B', 0x4E: 'C', 0x3D: 'D', 0x4F: 'E', 0x47: 'F',
+              0x67: 'P', 0x00: ' '}
+
+
+@unittest.skipUnless(os.path.exists(SDS6MON), 'SDS6MON image not found')
+class MonitorPowerUp(unittest.TestCase):
+    """SDS6MON power-up RAM test ($0000-$1FFF): page count on the digits, pass / fail display,
+    terminal report, VIA left as set up, N 0C retention result. See the SDS6MON README."""
+
+    def boot(self, faults=None, ram=None, limit_ms=40_000):
+        self.out = bytearray()
+        m = self.m = SDS6Machine(uart_output=self.out.append)
+        m.bus.__class__ = FaultBus
+        m.bus.faults, m.bus.via_mirror_writes = dict(faults or {}), 0
+        with open(SDS6MON, 'rb') as f:
+            m.load_rom(f.read()[0xE000:], 0xE000)
+        if ram:
+            ram(m.bus.ram)
+        m.reset()
+        self.timeline, ms = [], 0                   # (ms, digits) on every change
+        while ms < limit_ms:
+            m.run_cycles(100 * MS)
+            ms += 100
+            d = self.digits()
+            if not self.timeline or self.timeline[-1][1] != d:
+                self.timeline.append((ms, d))
+            if self.out.endswith(b'> ') or self.fail_display():
+                break
+        self.ms = ms
+        return m
+
+    def digits(self):
+        """The two digits as text; a lit decimal point is shown as '.' after the digit."""
+        return ''.join(SEG_DIGITS.get(v & 0x7F, '?') + ('.' if v & 0x80 else '')
+                       for v in (self.m.panel.led_register(5), self.m.panel.led_register(6)))
+
+    def fail_display(self):
+        return all(c == 0xFF for c in self.m.panel.matrix_columns()) and '.' in self.digits()
+
+    def text(self):
+        return self.out.decode('latin-1')
+
+    def assert_halted(self, page, digits):
+        m = self.m
+        self.assertTrue(self.fail_display(), (self.digits(), m.panel.matrix_columns()))
+        self.assertEqual(self.digits(), digits)
+        self.assertEqual([m.panel.led_register(j) for j in (0, 1, 2, 3, 4, 7)], [0] * 6)  # LEDs off
+        self.assertEqual(m.via.reg[m.via.ORB], page)                   # failing page on PB0-PB6
+        pc = m.mpu.pc
+        m.run_cycles(500 * MS)
+        self.assertEqual(m.mpu.pc, pc)                                 # halted in a JMP * loop
+        self.assertEqual(self.digits(), digits)                        # held (interrupts off)
+
+    @staticmethod
+    def retention_pattern(damage=0):
+        """RAM as N 0C leaves it: 'RET6' + ((low XOR high) + $5A) at $1000-$1FFF."""
+        def fill(ram):
+            for a in range(0x1000, 0x2000):
+                ram[a] = (((a & 0xFF) ^ (a >> 8)) + 0x5A) & 0xFF
+            ram[0x1000:0x1004] = b'RET6'
+            for i in range(damage):
+                ram[0x1800 + i] ^= 0xFF
+        return fill
+
+    def test_clean_power_up(self):
+        m = self.boot()
+        self.assertTrue(self.out.endswith(b'> '), self.text()[-200:])
+        self.assertLess(self.ms, 30_000)                               # ~23 s at 1 MHz
+        shown = [d for _, d in self.timeline]
+        pages = ['%02X' % p for p in range(0x02, 0x20)]
+        self.assertEqual([d for d in shown if d in pages], pages)     # every page 02..1F, in order
+        self.assertEqual(shown[-1], 'PA')
+        self.assertIn('SDS6MON', self.text())
+        self.assertNotIn('RAM retention', self.text())                 # no N 0C pattern: no report
+        self.assertNotIn('FAILED', self.text())
+        cols = [m.panel.matrix_columns()]
+        for _ in range(20):                                            # 20 x 5 ms: steady, no
+            m.run_cycles(5 * MS)                                       # flashing cursor line
+            cols.append(m.panel.matrix_columns())
+        for c in cols:
+            self.assertEqual(c, [0x01] + [0] * 31)                     # only the prompt marker
+        # the display scan never wrote past the display into the VIA mirrors: setup_via kept
+        self.assertEqual(m.bus.via_mirror_writes, 0)
+        self.assertEqual((m.via.reg[m.via.DDRA], m.via.reg[m.via.DDRB], m.via.reg[m.via.ACR]),
+                         (0xFF, 0x7F, 0x00))
+        out = self.type_after_boot('N06', 300)                         # ADC after boot
+        self.assertIn('ADC $9C', out)
+
+    def type_after_boot(self, text, ms):
+        self.m.via.tempo_pot = 0x9C
+        n = len(self.out)
+        for ch in text:
+            self.m.acia.provide_input(ch)
+            self.m.run_cycles(30 * MS)
+        self.m.run_cycles(ms * MS)
+        self.m.acia.provide_input('\x1b')
+        self.m.run_cycles(200 * MS)
+        return self.out[n:].decode('latin-1')
+
+    def test_retention_pass(self):
+        self.boot(ram=self.retention_pattern())
+        self.assertIn('RAM retention: PASS', self.text())
+        self.assertTrue(self.out.endswith(b'> '))
+
+    def test_retention_fail(self):
+        self.boot(ram=self.retention_pattern(damage=3))
+        self.assertIn('RAM retention: FAIL, 3 bytes changed', self.text())
+        self.assertTrue(self.out.endswith(b'> '))
+
+    def test_fault_main_ram(self):
+        self.boot(faults={0x0A37: (0xF7, 0x00)})                       # bit 3 stuck at 0
+        self.assert_halted(0x0A, '0.A.')
+        self.assertIn('RAM test FAILED, page $0A', self.text())
+        self.assertIn('Error: 01 Addr: 0A37 Exp: FF Read: F7', self.text())
+        self.assertNotIn('SDS6MON', self.text())
+
+    def test_fault_stack_page(self):
+        self.boot(faults={0x0150: (0xFF, 0x01)})                       # bit 0 stuck at 1
+        self.assert_halted(0x01, '0.1.')
+        self.assertEqual(self.out, bytearray())                        # ACIA not set up yet
+
+    def test_fault_zero_page(self):
+        self.boot(faults={0x0080: (0xFF, 0x40)})                       # bit 6 stuck at 1
+        self.assert_halted(0x00, '0.0.')
+        self.assertEqual(self.out, bytearray())
+
+
+@unittest.skipUnless(os.path.exists(SDS6MON), 'SDS6MON image not found')
+class MonitorKeypad(unittest.TestCase):
+    """SDS6MON from the panel: keypad digits + ENTER run a numbered test (decimal numbers),
+    ABORT stops it, and no key counts until every key has read up."""
+
+    @staticmethod
+    def boot(hold=None):
+        out = bytearray()
+        m = SDS6Machine(uart_output=out.append)
+        with open(SDS6MON, 'rb') as f:
+            m.load_rom(f.read()[0xE000:], 0xE000)
+        m.reset()
+        if hold:
+            m.panel.press(*hold, hold_cycles=10 ** 9)            # held from power-up on
+        for _ in range(400):
+            m.run_cycles(100 * MS)
+            if out.endswith(b'> '):
+                break
+        return m, out
+
+    @classmethod
+    def setUpClass(cls):
+        cls.m, cls.out = cls.boot()
+
+    def keys(self, *names, ms=300):
+        n = len(self.out)
+        for k in names:
+            press(self.m, k, ms)
+        return self.out[n:].decode('latin-1')
+
+    def term(self, text, ms):
+        n = len(self.out)
+        for ch in text:
+            self.m.acia.provide_input(ch)
+            self.m.run_cycles(30 * MS)
+        self.m.run_cycles(ms * MS)
+        return self.out[n:].decode('latin-1')
+
+    def digits(self):
+        return self.m.panel.led_register(5), self.m.panel.led_register(6)
+
+    def test_1_keypad_runs_test(self):
+        self.keys('0', '1')
+        self.assertEqual(self.digits(), (0x7E, 0x30))               # "01" while typing
+        n = len(self.out)
+        press(self.m, 'ENTER', 100)
+        seen = []
+        for _ in range(8):                                          # rows test, first step
+            self.m.run_cycles(50 * MS)
+            seen.append(self.m.panel.matrix_columns())
+        self.assertIn('N 01', self.out[n:].decode('latin-1'))
+        self.assertIn([0x80] * 32, seen)
+
+    def test_2_abort_stops_test(self):
+        self.keys('ABORT', ms=400)
+        self.assertTrue(self.out.endswith(b'> '), self.out[-80:])
+        self.assertEqual(self.m.panel.matrix_columns(), [0x01] + [0] * 31)  # cleared, prompt
+
+    def test_3_abort_clears_entry_then_adc(self):
+        self.m.via.tempo_pot = 0x9C
+        self.keys('9', 'ABORT')
+        self.assertEqual(self.digits(), (0, 0))                     # entry cleared
+        out = self.keys('0', '6', 'ENTER', ms=400)
+        self.assertIn('N 06', out)
+        self.assertIn('ADC $9C', out)
+        self.keys('ABORT', ms=400)
+        self.assertTrue(self.out.endswith(b'> '))
+
+    def test_4_abort_is_a_key_in_the_switch_test(self):
+        self.keys('0', '5', 'ENTER')
+        out = self.keys('ABORT')
+        self.assertIn('Key 24 row 04 down', out)                    # reported, not a stop
+        self.assertFalse(self.out.endswith(b'> '))
+        self.term('\x1b', 300)
+        self.assertTrue(self.out.endswith(b'> '))
+
+    def test_5_decimal_test_numbers(self):
+        self.assertIn('No such test', self.term('N1A', 300))       # hex digit: not a number
+        self.assertIn('No such test', self.term('N31', 300))       # past the last test (30)
+        self.assertIn('Measuring IRQ and NMI', self.term('N10', 1500))
+        self.assertIn('Retention pattern written', self.term('N12', 300))
+
+    def test_stuck_key_blocks_keypad(self):
+        m, out = self.boot(hold=keymap.matrix_key(10, 3))          # column $0A, row $DF
+        m.run_cycles(1500 * MS)
+        self.assertIn('Panel key held: column $0A rows $DF', out.decode('latin-1'))
+        n = len(out)
+        for k in ('0', '1', 'ENTER'):
+            press(m, k, 300)
+        self.assertNotIn('N 01', out[n:].decode('latin-1'))         # ignored while held
+        for k in m.panel._keys:                                     # release it
+            k[1] = min(k[1], m.mpu.processorCycles)
+        m.run_cycles(200 * MS)
+        self.assertIn('All keys released: keypad ready', out.decode('latin-1'))
+        n = len(out)
+        for k in ('0', '1', 'ENTER'):
+            press(m, k, 300)
+        self.assertIn('N 01', out[n:].decode('latin-1'))
 
 
 if __name__ == '__main__':

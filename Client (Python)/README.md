@@ -26,7 +26,7 @@ With `--midi-out` the notes play on the Windows General MIDI synth (GM drums: 36
 | Option | Meaning |
 |---|---|
 | `--image FILE` | one 8 KB `$E000-$FFFF` image, or a 64 KB cc65 image |
-| `--terminal` | console ⇄ 6850 UART: typed lines are sent with CR |
+| `--terminal` | console ⇄ 6850 UART: each key is sent as it is pressed (Enter = CR, Esc = `$1B` to stop an SDS6MON test), with local echo; with stdin redirected or off Windows, whole lines are sent with CR |
 | `--dip N[,N]` | DIP switches SW1 that are ON. The firmware treats **any** switch on as external sync (it then steps on every timer tick: 4x fast without a sync source) |
 | `--midi-out [DEVICE]` | play the MIDI output on a Windows MIDI device - default the built-in **Microsoft GS Wavetable Synth** (General MIDI, channel 10 = drum kit); DEVICE = index or part of the name |
 | `--midi` | also print the MIDI output on the console (the panel's MIDI OUT strip always shows it) |
@@ -155,4 +155,9 @@ upload ROMs (+ .dbg), break at MainLoop by address and by source line, inspect, 
 
 Factory firmware: boot, IRQ/NMI rates, PROG/PATTERN menus, matrix step button, tempo pot.
 SDS6MON (if `SDS6MON_BIN` or the SVN build path exists): banner, display rows, switch test,
-cartridge test.
+cartridge test. Power-up RAM test (`MonitorPowerUp`, ~45 s): digits count pages 02-1F then
+`PA`, VIA left as `setup_via` set it, `N 12` retention pass / fail report, and stuck RAM bits
+in the main RAM, stack page and zero page (fail display, terminal report, halt). Panel keypad
+(`MonitorKeypad`, ~25 s): digits + ENTER run a test, ABORT clears the entry / stops a test (but
+is just a key in the switch test), decimal test numbers, and a key held from power-up blocks the
+keypad until it is released.

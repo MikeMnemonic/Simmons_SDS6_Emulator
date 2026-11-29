@@ -87,9 +87,13 @@ class PanelIO:
                     else:
                         del held[other]
         if rose and offset in held:
-            held[offset][0] &= ~value
+            del held[offset]                            # new light here: the bridged bits of
+                                                        # the old pattern are not coming back
         fell = old & ~value
-        if fell:
+        if fell and not rose:                           # only a pure fall can be a blink; a
+                                                        # write that also lights new bits is a
+                                                        # new pattern (e.g. row 1 -> row 2, a
+                                                        # digit 2 -> 3), so the old bits go now
             h = held.get(offset)
             if h:
                 h[0] |= fell
