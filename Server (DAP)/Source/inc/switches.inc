@@ -1,0 +1,1 @@
+.global __DISPLAY_BASE__

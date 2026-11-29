@@ -1,0 +1,13 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name"   : "Connect SDS 6 Emulator via DAP",
+            "type"   : "cc65-dbg",
+            "request": "attach",
+            "program": "${workspaceFolder}/E52F54.bin",
+            "address": "ws://localhost:4711/debug/",
+            "trace": true
+        },
+    ],
+}

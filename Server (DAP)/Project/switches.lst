@@ -1,0 +1,194 @@
+ca65 V2.19 - Git cc3c40c
+Main file   : ./Source/switches.s
+Current file: ./Source/switches.s
+
+000000r 1               .include "inc/macro.inc"
+000000r 2               .macro ADD16_8 addr, value
+000000r 2                       LDA addr
+000000r 2                       CLC
+000000r 2                       ADC value
+000000r 2                       STA addr
+000000r 2                       BCC :+
+000000r 2                       INC addr + 1
+000000r 2               :
+000000r 2               .endmacro
+000000r 2               
+000000r 2               .macro STXY addr
+000000r 2                       STX  addr
+000000r 2                       STY  addr+1
+000000r 2               .endmacro
+000000r 2               
+000000r 2               .macro LDXY addr
+000000r 2                       LDX  addr
+000000r 2                       LDY  addr+1
+000000r 2               .endmacro
+000000r 2               
+000000r 2               .macro LDXYI value
+000000r 2                       LDX  #<value
+000000r 2                       LDY  #>value
+000000r 2               .endmacro
+000000r 2               
+000000r 2               .macro INC16 addr
+000000r 2                       INC addr
+000000r 2                       BNE :+
+000000r 2                       INC addr + 1
+000000r 2               :
+000000r 2               .endmacro
+000000r 2               
+000000r 2               .macro DEC16 addr
+000000r 2                       DEC addr
+000000r 2                       BPL :+
+000000r 2                       DEC addr + 1
+000000r 2               :
+000000r 2               .endmacro
+000000r 2               
+000000r 2               .macro CMP16 addr1, addr2
+000000r 2                       LDA addr1
+000000r 2                       CMP addr2
+000000r 2                       BNE :+
+000000r 2                       LDA addr1 + 1
+000000r 2                       CMP addr2 + 1
+000000r 2               :
+000000r 2               .endmacro
+000000r 2               
+000000r 2               .macro CPY16 addr1, addr2
+000000r 2                       LDA     addr1
+000000r 2                       STA     addr2
+000000r 2                       LDA     addr1 + $01
+000000r 2                       STA     addr2 + $01
+000000r 2               .endmacro
+000000r 2               
+000000r 2               .macro PUSH_AXY
+000000r 2                       PHA                     ; A -> stack
+000000r 2                       TXA
+000000r 2                       PHA                     ; X -> stack
+000000r 2                       TYA
+000000r 2                       PHA                     ; Y -> stack
+000000r 2               .endmacro
+000000r 2               
+000000r 2               .macro POP_AXY
+000000r 2                       PLA
+000000r 2                       TAY                     ; Y <- stack
+000000r 2                       PLA
+000000r 2                       TAX                     ; X <- stack
+000000r 2                       PLA
+000000r 2               .endmacro
+000000r 2               
+000000r 2               .macro PUSH_AX
+000000r 2                       PHA                     ; A -> stack
+000000r 2                       TXA
+000000r 2                       PHA                     ; X -> stack
+000000r 2               .endmacro
+000000r 2               
+000000r 2               .macro POP_AX
+000000r 2                       PLA
+000000r 2                       TAX                     ; X <- stack
+000000r 2                       PLA
+000000r 2               .endmacro
+000000r 2               
+000000r 1               .include "inc/fifo.inc"
+000000r 2               .global FIFO_Init
+000000r 2               .global FIFO_Enqueue
+000000r 2               .global FIFO_Dequeue
+000000r 2               
+000000r 1               .include "inc/switches.inc"
+000000r 2               .global __DISPLAY_BASE__
+000000r 2               
+000000r 1               .include "inc/display.inc"
+000000r 2               .global __DISPLAY_BASE__
+000000r 2               
+000000r 2               .global IRQHandler
+000000r 2               .global PixelSet
+000000r 2               .global PixelClear
+000000r 2               .global PixelToggle
+000000r 2               .global DisplaySevenSegs
+000000r 2               
+000000r 2               .global DisplayTest
+000000r 2               .global DisplayTestHorizonal
+000000r 2               .global DisplayTestVertical
+000000r 2               .global DisplayTestLeds
+000000r 2               .global DisplayTestSevSeg
+000000r 2               
+000000r 2               .global DspMatrixLeftAddr
+000000r 2               
+000000r 1               
+000000r 1               .segment "ZEROPAGE"
+000000r 1               
+000000r 1               ; Scan each button under display the 8 further parallel bytes
+000000r 1               SwitchScanMax = 40
+000000r 1               
+000000r 1  xx xx xx xx  switchDebounceArray:    .res    70      ; 70 switches on the panel
+000004r 1  xx xx xx xx  
+000008r 1  xx xx xx xx  
+000046r 1               
+000046r 1               .segment "DATA"
+000000r 1               
+000000r 1  xx           switchScanIndex:        .res    1
+000001r 1               
+000001r 1               .segment "CODE"
+000000r 1               
+000000r 1               SwitchInit:
+000000r 1  A9 00            LDA     #$00
+000002r 1  8D rr rr         STA     switchScanIndex
+000005r 1  20 rr rr         JSR     FIFO_Init                   ; Initialize the FIFO (for switch press event)
+000008r 1  60               RTS
+000009r 1               
+000009r 1               SwitchScan:
+000009r 1               ; If scan index < 32, we are reading the single bit (D7) switches under the LED matrix
+000009r 1  AE rr rr         LDX     switchScanIndex
+00000Cr 1  E0 20            CPX     #32
+00000Er 1  90 07            BCC     SINGLE_BIT_SWITCHES
+000010r 1  8A               TXA
+000011r 1  E9 20            SBC     #32
+000013r 1  AA               TAX
+000014r 1  4C rr rr         JMP     MULTI_BIT_SWITCHES
+000017r 1               
+000017r 1               SINGLE_BIT_SWITCHES:
+000017r 1                   ; Single bit switches - read D7 of each byte from display buffer
+000017r 1  B5 rr            LDA     switchDebounceArray, X      ; Get current debounce byte value
+000019r 1  48               PHA
+00001Ar 1                   ;
+00001Ar 1  BD rr rr         LDA     DspMatrixLeftAddr, X        ; Get switch value
+00001Dr 1  2A               ROL                                 ; Move D7 to Carry
+00001Er 1  36 rr            ROL     switchDebounceArray, X      ; Move Carry into debounce byte
+000020r 1  68               PLA
+000021r 1  D5 rr            CMP     switchDebounceArray, X      ; Value changed?
+000023r 1  D0 05            BNE     CheckForSwitchEvent         ; Yes, check for a switch event ($00 or $FF)
+000025r 1                   ;
+000025r 1  F0 14            BEQ     NextIndex                   ; No switch event, goto next index
+000027r 1               
+000027r 1               MULTI_BIT_SWITCHES:
+000027r 1                   ; Multi bit switches - read 8 bits from display buffer
+000027r 1  BD rr rr         LDA     __DISPLAY_BASE__, X
+00002Ar 1               
+00002Ar 1               
+00002Ar 1               
+00002Ar 1               CheckForSwitchEvent:
+00002Ar 1  B5 rr            LDA     switchDebounceArray, X      ; Get new value
+00002Cr 1  C9 00            CMP     #$00                        ; Test for key down
+00002Er 1  D0 02            BNE     NoKeyDown
+000030r 1                   ;
+000030r 1                   ; Key DOWN event
+000030r 1                   ;
+000030r 1  F0 06            BEQ     KeyEnqueue                  ; Add this switch to the event queue
+000032r 1               
+000032r 1               NoKeyDown:
+000032r 1  C9 FF            CMP     #$FF                        ; Test for key up
+000034r 1  D0 05            BNE     NextIndex
+000036r 1                   ;
+000036r 1                   ; Key Up
+000036r 1                   ;
+000036r 1  09 80            ORA     #$80                        ; Set top bit to indicate 'UP'
+000038r 1               KeyEnqueue:
+000038r 1  20 rr rr         JSR     FIFO_Enqueue                ; Add this switch to the event queue
+00003Br 1               
+00003Br 1               NextIndex:
+00003Br 1  E8               INX
+00003Cr 1  E0 28            CPX     #SwitchScanMax
+00003Er 1  D0 03            BNE     NoIndexOverflow
+000040r 1  A9 00            LDA     #$00
+000042r 1  AA               TAX
+000043r 1               NoIndexOverflow:
+000043r 1  8E rr rr         STX     switchScanIndex             ; Store new result
+000046r 1  60               RTS
+000046r 1               

@@ -1,0 +1,83 @@
+ca65 V2.19 - Git dbcfa91
+Main file   : C:\Projects\Sandboxes\SVN\Simmons_SDS6\trunk\Test\SDS6MON\Source\acia.s
+Current file: C:\Projects\Sandboxes\SVN\Simmons_SDS6\trunk\Test\SDS6MON\Source\acia.s
+
+000000r 1               .include "inc/acia.inc"
+000000r 2               .global __ACIA_BASE__
+000000r 2               
+000000r 2               .global setup_acia
+000000r 2               .global acia_write
+000000r 2               .global acia_read
+000000r 2               
+000000r 2               RDRF_MASK = %00001000   ; receiver data register full
+000000r 2               TDRE_MASK = %00000010   ; transmit data register empty
+000000r 2               
+000000r 2               ; 6850 ACIA address defines
+000000r 2               ACIAControl   = __ACIA_BASE__ + 0
+000000r 2               ACIAStatus    = __ACIA_BASE__ + 0
+000000r 2               ACIAData      = __ACIA_BASE__ + 1
+000000r 2               ACIACommand   = __ACIA_BASE__ + 1
+000000r 2               
+000000r 2               ; ACIAControl Register
+000000r 2               DIV16         = (1 << 0)
+000000r 2               DIV64         = (1 << 1)
+000000r 2               ACIA_RESET    = (DIV64 | DIV16)
+000000r 2               DATA7E2       = (0 << 2)
+000000r 2               DATA7O2       = (1 << 2)
+000000r 2               DATA7E1       = (2 << 2)
+000000r 2               DATA7O1       = (3 << 2)
+000000r 2               DATA8N2       = (4 << 2)
+000000r 2               DATA8N1       = (5 << 2)
+000000r 2               DATA8E1       = (6 << 2)
+000000r 2               DATA8O1       = (7 << 2)
+000000r 2               RTSLowIntEn   = (0 << 5)
+000000r 2               RTSLowIntDis  = (1 << 5)
+000000r 2               RTSHighIntDis = (2 << 5)
+000000r 2               RTSBreak      = (3 << 5)
+000000r 2               RxIntEn       = (1 << 7)
+000000r 2               
+000000r 2               ; ACIAStatus Register
+000000r 2               RDRF          = (1 << 0)        ; Receiver data register full
+000000r 2               TDRE          = (1 << 1)        ; Transmit data register empty
+000000r 2               nDCD          = (1 << 2)        ; Data Register Empty (active low)
+000000r 2               nCTS          = (1 << 3)        ; Clear to Send (active low)
+000000r 2               FE            = (1 << 4)        ; Framing Error
+000000r 2               OVRN          = (1 << 5)        ; Over Run
+000000r 2               PE            = (1 << 6)        ; Parity Error
+000000r 2               IRQ           = (1 << 7)        ; Interrupt Request
+000000r 2               
+000000r 1               
+000000r 1               .global DEBUG
+000000r 1               
+000000r 1               .segment "CODE"
+000000r 1               
+000000r 1               setup_acia:
+000000r 1  A9 03                LDA     #ACIA_RESET     ; Reset 6850
+000002r 1  8D rr rr             STA     ACIAControl
+000005r 1  AD rr rr             lda     ACIAStatus
+000008r 1  AD rr rr             lda     ACIAData
+00000Br 1  A9 15                LDA     #(DATA8N1|DIV16); Set ACIA to 8N1 and divide by 16 clock (31250 baud)
+00000Dr 1  8D rr rr             STA     ACIAControl
+000010r 1  60                   RTS
+000011r 1               
+000011r 1               acia_write:
+000011r 1  08                   php
+000012r 1  8D rr rr             sta     ACIAData            ; write byte to transmit data register
+000015r 1  28                   plp
+000016r 1  60                   rts
+000017r 1               
+000017r 1               acia_read:
+000017r 1  08                   php
+000018r 1  18                   clc
+000019r 1  AD rr rr             lda     ACIAStatus          ; check if receiver data register is full
+00001Cr 1  29 08                and     #RDRF_MASK
+00001Er 1  F0 06                beq     @done
+000020r 1  AD rr rr             lda     ACIAData            ; read byte from receive data register
+000023r 1  28                   plp
+000024r 1  38                   sec
+000025r 1  60                   rts
+000026r 1               @done:
+000026r 1  28                   plp
+000027r 1  18                   clc
+000028r 1  60                   rts
+000028r 1               

@@ -1,0 +1,70 @@
+ca65 V2.19 - Git cc3c40c
+Main file   : ./Source/via.s
+Current file: ./Source/via.s
+
+000000r 1               .include "./inc/via.inc"
+000000r 2               .global __VIA_BASE__
+000000r 2               
+000000r 2               .global setup_via
+000000r 2               
+000000r 2               ;***************************************
+000000r 2               ; 65c22 VIA Constants
+000000r 2               ;***************************************
+000000r 2               
+000000r 2               VIA_IER_CLEAR   = %00000000
+000000r 2               VIA_IER_SET     = %10000000
+000000r 2               VIA_IER_TIMER1  = %01000000
+000000r 2               VIA_IER_TIMER2  = %00100000
+000000r 2               VIA_IER_CB1     = %00010000
+000000r 2               VIA_IER_CB2     = %00001000
+000000r 2               VIA_IER_SR      = %00000100
+000000r 2               VIA_IER_CA1     = %00000010
+000000r 2               VIA_IER_CA2     = %00000001
+000000r 2               
+000000r 2               ; shift register control (shift in or out on CB2)
+000000r 2               SR_DISABLE  = %00000000   ; shift register disabled
+000000r 2               SR_IN_T2    = %00000100   ; shift in under control of T2
+000000r 2               SR_IN_CLK   = %00001000   ; shift in under control of system clock
+000000r 2               SR_IN_EXT   = %00001100   ; shift in under control of external clock (CB1)
+000000r 2               SR_OUT_FREE = %00010000   ; shift out, free running
+000000r 2               SR_OUT_T2   = %00010100   ; shift out under control of T2
+000000r 2               SR_OUT_CLK  = %00011000   ; shift out under control of system clock
+000000r 2               SR_OUT_EXT  = %00011100   ; shift out under control of external clock (CB1)
+000000r 2               
+000000r 2               ;-------------------------------------------------------------------------
+000000r 2               ; 65c22 VIA Registers
+000000r 2               ;-------------------------------------------------------------------------
+000000r 2               
+000000r 2               VIA_PORTB = __VIA_BASE__ + 0   ; Output Register "B" Input Register "B"
+000000r 2               VIA_PORTA = __VIA_BASE__ + 1   ; Output Register "A" Input Register "A"
+000000r 2               VIA_DDRB  = __VIA_BASE__ + 2   ; Data Direction Register "B"
+000000r 2               VIA_DDRA  = __VIA_BASE__ + 3   ; Data Direction Register "A"
+000000r 2               VIA_T1CL  = __VIA_BASE__ + 4   ; T1 Low-Order Latches T1 Low-Order Counter
+000000r 2               VIA_T1CH  = __VIA_BASE__ + 5   ; T1 High-Order Counter
+000000r 2               VIA_T1LL  = __VIA_BASE__ + 6   ; T1 Low-Order Latches
+000000r 2               VIA_T1LH  = __VIA_BASE__ + 7   ; T1 High-Order Latches
+000000r 2               VIA_T2CL  = __VIA_BASE__ + 8   ; T2 Low-Order Latches T2 Low-Order Counter
+000000r 2               VIA_T2CH  = __VIA_BASE__ + 9   ; T2 High-Order Counter
+000000r 2               VIA_SR    = __VIA_BASE__ + $a  ; Shift Register
+000000r 2               VIA_ACR   = __VIA_BASE__ + $b  ; auxilary control register: bit 0 PA - high, enable latching; low, disable latching
+000000r 2               VIA_PCR   = __VIA_BASE__ + $c  ; peripheral control register
+000000r 2               VIA_IFR   = __VIA_BASE__ + $d  ; interrupt flags register
+000000r 2               VIA_IER   = __VIA_BASE__ + $e  ; interrupt enable register
+000000r 2               VIA_CTL   = __VIA_BASE__ + $f  ; control register (read only)
+000000r 2               
+000000r 1               
+000000r 1               .segment "CODE"
+000000r 1               
+000000r 1               ;
+000000r 1               ; Setup the PIO on the 6522 VIA
+000000r 1               ;
+000000r 1               setup_via:
+000000r 1  A9 FE                LDA     #$FE
+000002r 1  8D rr rr             STA     VIA_DDRB        ; Port B [7] input, [6..0] outputs (debug)
+000005r 1  A9 00                LDA     #$00
+000007r 1  8D rr rr             STA     VIA_DDRA        ; Port A outputs (D/A converter)
+00000Ar 1  8D rr rr             STA     VIA_PORTA       ; D/A converter = 0V
+00000Dr 1  8D rr rr             STA     VIA_PORTB       ; Clear RAM error indicator -> $00
+000010r 1  AA                   TAX
+000011r 1  60                   RTS
+000011r 1               

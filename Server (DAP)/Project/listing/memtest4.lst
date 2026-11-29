@@ -1,0 +1,295 @@
+ca65 V2.19 - Git dbcfa91
+Main file   : C:\Projects\Sandboxes\SVN\Simmons_SDS6\trunk\Test\SDS6MON\Source\memtest4.s
+Current file: C:\Projects\Sandboxes\SVN\Simmons_SDS6\trunk\Test\SDS6MON\Source\memtest4.s
+
+000000r 1               ; Memory test.
+000000r 1               ; Downloaded from http://www.willegal.net/appleii/6502mem.htm and adapted to the CC65 assembler.
+000000r 1               
+000000r 1               .include "inc/macro.inc"
+000000r 2               .macro ADD16_8 addr, value
+000000r 2                       LDA addr
+000000r 2                       CLC
+000000r 2                       ADC value
+000000r 2                       STA addr
+000000r 2                       BCC :+
+000000r 2                       INC addr + 1
+000000r 2               :
+000000r 2               .endmacro
+000000r 2               
+000000r 2               .macro STXY addr
+000000r 2                       STX  addr
+000000r 2                       STY  addr+1
+000000r 2               .endmacro
+000000r 2               
+000000r 2               .macro LDXY addr
+000000r 2                       LDX  addr
+000000r 2                       LDY  addr+1
+000000r 2               .endmacro
+000000r 2               
+000000r 2               .macro LDXYI value
+000000r 2                       LDX  #<value
+000000r 2                       LDY  #>value
+000000r 2               .endmacro
+000000r 2               
+000000r 2               .macro INC16 addr
+000000r 2                       INC addr
+000000r 2                       BNE :+
+000000r 2                       INC addr + 1
+000000r 2               :
+000000r 2               .endmacro
+000000r 2               
+000000r 2               .macro DEC16 addr
+000000r 2                       DEC addr
+000000r 2                       BPL :+
+000000r 2                       DEC addr + 1
+000000r 2               :
+000000r 2               .endmacro
+000000r 2               
+000000r 2               .macro CMP16 addr1, addr2
+000000r 2                       LDA addr1
+000000r 2                       CMP addr2
+000000r 2                       BNE :+
+000000r 2                       LDA addr1 + 1
+000000r 2                       CMP addr2 + 1
+000000r 2               :
+000000r 2               .endmacro
+000000r 2               
+000000r 2               .macro CPY16 addr1, addr2
+000000r 2                       LDA     addr1
+000000r 2                       STA     addr2
+000000r 2                       LDA     addr1 + $01
+000000r 2                       STA     addr2 + $01
+000000r 2               .endmacro
+000000r 2               
+000000r 2               .macro PUSH_AXY
+000000r 2                       PHA                     ; A -> stack
+000000r 2                       TXA
+000000r 2                       PHA                     ; X -> stack
+000000r 2                       TYA
+000000r 2                       PHA                     ; Y -> stack
+000000r 2               .endmacro
+000000r 2               
+000000r 2               .macro POP_AXY
+000000r 2                       PLA
+000000r 2                       TAY                     ; Y <- stack
+000000r 2                       PLA
+000000r 2                       TAX                     ; X <- stack
+000000r 2                       PLA
+000000r 2               .endmacro
+000000r 2               
+000000r 2               .macro PUSH_AX
+000000r 2                       PHA                     ; A -> stack
+000000r 2                       TXA
+000000r 2                       PHA                     ; X -> stack
+000000r 2               .endmacro
+000000r 2               
+000000r 2               .macro POP_AX
+000000r 2                       PLA
+000000r 2                       TAX                     ; X <- stack
+000000r 2                       PLA
+000000r 2               .endmacro
+000000r 2               
+000000r 1               .include "inc/memtest4.inc"
+000000r 2               .global PrintCR
+000000r 2               .global GetChar
+000000r 2               .global PrintByte
+000000r 2               .global Imprint
+000000r 2               
+000000r 2               .global MemoryTest
+000000r 2               .global MemoryTestLoop
+000000r 2               
+000000r 2               .globalzp StartAddr
+000000r 2               .globalzp EndAddr
+000000r 2               .globalzp DestAddr
+000000r 2               
+000000r 1               
+000000r 1               ; MACROS
+000000r 1               ;
+000000r 1               ; INCREMENT ADDRESS & COMPARE TO END ADDRESS
+000000r 1               .macro INC_ADDRSC
+000000r 1                       INC16   DestAddr
+000000r 1                       CMP16   EndAddr, DestAddr
+000000r 1               .endmacro
+000000r 1               
+000000r 1               ; SET TEST PATTERN
+000000r 1               ; only for tests 4 and 5 (address in address tests), make address High or Low
+000000r 1               ; equal to pattern
+000000r 1               ; test 4 is LSB of address
+000000r 1               ; test 5 is MSB of address
+000000r 1               ;
+000000r 1               .macro SET_PATRN
+000000r 1                       CPY        #4
+000000r 1                       BNE        @TEST5
+000000r 1                       LDA        DestAddr
+000000r 1                       STA        TEST_PATRN
+000000r 1               @TEST5: CPY        #5
+000000r 1                       BNE        @EXIT
+000000r 1                       LDA        DestAddr+$01
+000000r 1                       STA        TEST_PATRN
+000000r 1               @EXIT:
+000000r 1               .endmacro
+000000r 1               
+000000r 1               .segment "ZEROPAGE"
+000000r 1  xx           TEST_PATRN:   .res 1            ; Memory test - 1 byte - current test pattern
+000001r 1  xx           PASSES:       .res 1            ; Memory test - number of passes
+000002r 1  xx           LZ:           .res 1            ; Boolean for leading zero suppression
+000003r 1               
+000003r 1               .segment "CODE"
+000000r 1               
+000000r 1               ; OUTPUT THE ERROR INFO and STOP
+000000r 1               ; TEST#, ADDRESS, PATTERN, ERROR
+000000r 1               LoopError:
+000000r 1  38                   SEC                     ; Set carry to indicate error
+000001r 1  60                   RTS
+000002r 1               
+000002r 1               ; TESTS TYPE
+000002r 1               ;       0 = all zeros
+000002r 1               ;       1 = all ones
+000002r 1               ;       2 = floating 1s
+000002r 1               ;       3 = floating 0s
+000002r 1               ;       4 = address in address (LS 8 address bits)
+000002r 1               ;       5 = address in address (MS 8 address bits)
+000002r 1               MemoryTest:
+000002r 1  E6 rr D0 02          INC16   EndAddr             ; add 1 to EndAddr since test goes to EndAddr-1
+000006r 1  E6 rr        
+000008r 1  A9 00                LDA     #$00
+00000Ar 1  85 rr                STA     PASSES              ; start at pass 0
+00000Cr 1  A9 00        REPEAT: LDA     #$00
+00000Er 1  A8                   TAY                         ; TEST # in REG Y
+00000Fr 1  AA                   TAX                         ; X must be zero
+000010r 1  85 rr                STA     TEST_PATRN          ; first pass all zeros
+000012r 1  A5 rr 85 rr  NX_PASS:CPY16   StartAddr, DestAddr ; INITIALISE DestAddr
+000016r 1  A5 rr 85 rr  
+00001Ar 1  C0 04 D0 04  LOOP1:  SET_PATRN                   ; sets up TEST_PATRN for address in address test
+00001Er 1  A5 rr 85 rr  
+000022r 1  C0 05 D0 04  
+00002Ar 1  A5 rr                LDA     TEST_PATRN
+00002Cr 1  81 rr                STA     (DestAddr, X)       ; STORE PATTERN
+00002Er 1  A1 rr                LDA     (DestAddr, X)       ; READ (save result of read in case of error)
+000030r 1  C5 rr                CMP     TEST_PATRN          ; CHECK
+000032r 1  D0 CC                BNE     LoopError           ; branch if error
+000034r 1  E6 rr D0 02          INC_ADDRSC
+000038r 1  E6 rr A5 rr  
+00003Cr 1  C5 rr D0 04  
+000044r 1  D0 D4                BNE     LOOP1
+000046r 1                       ;
+000046r 1  A5 rr 85 rr          CPY16   StartAddr, DestAddr ; INITIALISE DestAddr
+00004Ar 1  A5 rr 85 rr  
+00004Er 1  C0 04 D0 04  LOOP2:  SET_PATRN                   ; sets up TEST_PATRN for address in address test
+000052r 1  A5 rr 85 rr  
+000056r 1  C0 05 D0 04  
+00005Er 1  A1 rr                LDA     (DestAddr, X)       ; READ (save result of read in case of error)
+000060r 1  C5 rr                CMP     TEST_PATRN          ; CHECK
+000062r 1  D0 9C                BNE     LoopError           ; branch if error
+000064r 1  E6 rr D0 02          INC_ADDRSC
+000068r 1  E6 rr A5 rr  
+00006Cr 1  C5 rr D0 04  
+000074r 1  D0 D8                BNE     LOOP2
+000076r 1                       ;
+000076r 1                       ; Pass Complete - see what is next
+000076r 1                       ;
+000076r 1  C0 00                CPY     #0              ; test 0 - all zeros complete
+000078r 1  D0 08                BNE     CHK_TEST1
+00007Ar 1                       ;
+00007Ar 1                       ; move to test 1
+00007Ar 1                       ;
+00007Ar 1  A9 FF                LDA     #$FF
+00007Cr 1  85 rr        NX_TEST:STA     TEST_PATRN
+00007Er 1  C8                   INY                     ; move to next test:
+00007Fr 1               NX_PASS1:
+00007Fr 1  4C rr rr             JMP     NX_PASS
+000082r 1               
+000082r 1               CHK_TEST1:
+000082r 1  C0 01                CPY     #1              ; all ones complete?
+000084r 1  D0 04                BNE     CHK_TEST2
+000086r 1               
+000086r 1               ; test 1 - all zeros complete
+000086r 1               
+000086r 1  A9 01                LDA     #$01
+000088r 1  D0 F2                BNE     NX_TEST         ; always
+00008Ar 1               
+00008Ar 1               CHK_TEST2:
+00008Ar 1  C0 02                CPY     #2              ; floating 1s in progress or done
+00008Cr 1  D0 08                BNE     CHK_TEST3
+00008Er 1               ;
+00008Er 1               ; pass of test 2 complete - 8 passes in all with 1 in each bit position
+00008Er 1               ;
+00008Er 1  06 rr                ASL     TEST_PATRN      ; shift left - zero to LSB- MSB to CARRY
+000090r 1  90 ED                BCC     NX_PASS1
+000092r 1               ;
+000092r 1               ; all test 2 passes complete - prepase for test 3
+000092r 1               ;
+000092r 1  A9 7F                LDA     #$7F
+000094r 1  D0 E6                BNE     NX_TEST         ; always branch
+000096r 1               
+000096r 1               CHK_TEST3:                      ; floating zeros in progress or done
+000096r 1  C0 03                CPY     #3
+000098r 1  D0 08                BNE     CHK_TEST4
+00009Ar 1               ;
+00009Ar 1               ; pass of test 3 complete - 8 passes in all with 0 in each bit position
+00009Ar 1               ;
+00009Ar 1  38                   SEC
+00009Br 1  66 rr                ROR     TEST_PATRN      ; rotate right - Carry to MSB, LSB to Carry
+00009Dr 1  B0 E0                BCS     NX_PASS1        ; keep going until zero bit reaches carry
+00009Fr 1               
+00009Fr 1               NXT_ADDR_TEST:
+00009Fr 1  C8                   INY                     ; move to test 4 or 5 - address in address
+0000A0r 1  D0 DD                BNE     NX_PASS1        ; aways
+0000A2r 1               ;
+0000A2r 1               ; ADDRESS IN ADDRESS tests - two test only make one pass each
+0000A2r 1               ;
+0000A2r 1               CHK_TEST4:
+0000A2r 1  C0 04                CPY     #4              ; address in address (low done)?
+0000A4r 1  F0 F9                BEQ     NXT_ADDR_TEST   ; if test 4 done, start test 5
+0000A6r 1               
+0000A6r 1               ; test 5 complete - we have finished a complete pass
+0000A6r 1  18                   CLC                     ; Clear carry to indicate valid
+0000A7r 1  60                   RTS
+0000A8r 1               
+0000A8r 1               MemoryTestLoop:
+0000A8r 1  E6 rr D0 02          INC16   EndAddr         ; add 1 to EndAddr since test goes to EndAddr-1
+0000ACr 1  E6 rr        
+0000AEr 1  A9 00                LDA     #$00
+0000B0r 1  85 rr                STA     PASSES          ; start at pass 0
+0000B2r 1  20 rr rr     @Repeat:JSR     REPEAT
+0000B5r 1                       ;
+0000B5r 1  20 rr rr             JSR     Imprint
+0000B8r 1  50 61 73 73          .asciiz "Pass "
+0000BCr 1  20 00        
+0000BEr 1  E6 rr                INC     PASSES
+0000C0r 1  A5 rr                LDA     PASSES
+0000C2r 1  20 rr rr             JSR     PrintByte
+0000C5r 1  20 rr rr             JSR     PrintCR
+0000C8r 1  20 rr rr             JSR     GetChar         ; Get character
+0000CBr 1  F0 E5                BEQ     @Repeat         ; No character, do another pass
+0000CDr 1  60                   RTS
+0000CEr 1               
+0000CEr 1               DisplayError:
+0000CEr 1  48                   PHA
+0000CFr 1  84 rr                STY     LZ              ; test # is in Y
+0000D1r 1  20 rr rr             JSR     Imprint
+0000D4r 1  45 72 72 6F          .asciiz "Error: "
+0000D8r 1  72 3A 20 00  
+0000DCr 1  A5 rr                LDA     LZ
+0000DEr 1  20 rr rr             JSR     PrintByte       ; test #
+0000E1r 1  20 rr rr             JSR     Imprint
+0000E4r 1  20 41 64 64          .asciiz " Addr: "
+0000E8r 1  72 3A 20 00  
+0000ECr 1  A5 rr                LDA     DestAddr + $01
+0000EEr 1  20 rr rr             JSR     PrintByte       ; OUTPUT DestAddr HI
+0000F1r 1  A5 rr                LDA     DestAddr
+0000F3r 1  20 rr rr             JSR     PrintByte       ; OUTPUT DestAddr LO
+0000F6r 1  20 rr rr             JSR     Imprint
+0000F9r 1  20 45 78 70          .asciiz " Exp: "
+0000FDr 1  3A 20 00     
+000100r 1  A5 rr                LDA     TEST_PATRN
+000102r 1  20 rr rr             JSR     PrintByte       ; OUTPUT EXPECTED
+000105r 1  20 rr rr             JSR     Imprint
+000108r 1  20 52 65 61          .asciiz " Read: "
+00010Cr 1  64 3A 20 00  
+000110r 1  68                   PLA
+000111r 1  20 rr rr             JSR     PrintByte          ; OUTPUT ACTUAL
+000114r 1  20 rr rr             JSR     PrintCR
+000117r 1               FINISHED:
+000117r 1  60                   RTS
+000117r 1               

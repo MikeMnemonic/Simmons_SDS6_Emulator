@@ -1,0 +1,387 @@
+ca65 V2.19 - Git dbcfa91
+Main file   : C:\Projects\Sandboxes\SVN\Simmons_SDS6\trunk\Test\SDS6MON\Source\display.s
+Current file: C:\Projects\Sandboxes\SVN\Simmons_SDS6\trunk\Test\SDS6MON\Source\display.s
+
+000000r 1               .include "inc/macro.inc"
+000000r 2               .macro ADD16_8 addr, value
+000000r 2                       LDA addr
+000000r 2                       CLC
+000000r 2                       ADC value
+000000r 2                       STA addr
+000000r 2                       BCC :+
+000000r 2                       INC addr + 1
+000000r 2               :
+000000r 2               .endmacro
+000000r 2               
+000000r 2               .macro STXY addr
+000000r 2                       STX  addr
+000000r 2                       STY  addr+1
+000000r 2               .endmacro
+000000r 2               
+000000r 2               .macro LDXY addr
+000000r 2                       LDX  addr
+000000r 2                       LDY  addr+1
+000000r 2               .endmacro
+000000r 2               
+000000r 2               .macro LDXYI value
+000000r 2                       LDX  #<value
+000000r 2                       LDY  #>value
+000000r 2               .endmacro
+000000r 2               
+000000r 2               .macro INC16 addr
+000000r 2                       INC addr
+000000r 2                       BNE :+
+000000r 2                       INC addr + 1
+000000r 2               :
+000000r 2               .endmacro
+000000r 2               
+000000r 2               .macro DEC16 addr
+000000r 2                       DEC addr
+000000r 2                       BPL :+
+000000r 2                       DEC addr + 1
+000000r 2               :
+000000r 2               .endmacro
+000000r 2               
+000000r 2               .macro CMP16 addr1, addr2
+000000r 2                       LDA addr1
+000000r 2                       CMP addr2
+000000r 2                       BNE :+
+000000r 2                       LDA addr1 + 1
+000000r 2                       CMP addr2 + 1
+000000r 2               :
+000000r 2               .endmacro
+000000r 2               
+000000r 2               .macro CPY16 addr1, addr2
+000000r 2                       LDA     addr1
+000000r 2                       STA     addr2
+000000r 2                       LDA     addr1 + $01
+000000r 2                       STA     addr2 + $01
+000000r 2               .endmacro
+000000r 2               
+000000r 2               .macro PUSH_AXY
+000000r 2                       PHA                     ; A -> stack
+000000r 2                       TXA
+000000r 2                       PHA                     ; X -> stack
+000000r 2                       TYA
+000000r 2                       PHA                     ; Y -> stack
+000000r 2               .endmacro
+000000r 2               
+000000r 2               .macro POP_AXY
+000000r 2                       PLA
+000000r 2                       TAY                     ; Y <- stack
+000000r 2                       PLA
+000000r 2                       TAX                     ; X <- stack
+000000r 2                       PLA
+000000r 2               .endmacro
+000000r 2               
+000000r 2               .macro PUSH_AX
+000000r 2                       PHA                     ; A -> stack
+000000r 2                       TXA
+000000r 2                       PHA                     ; X -> stack
+000000r 2               .endmacro
+000000r 2               
+000000r 2               .macro POP_AX
+000000r 2                       PLA
+000000r 2                       TAX                     ; X <- stack
+000000r 2                       PLA
+000000r 2               .endmacro
+000000r 2               
+000000r 1               .include "inc/display.inc"
+000000r 2               .global __DISPLAY_BASE__
+000000r 2               
+000000r 2               .global IRQHandler
+000000r 2               .global PixelSet
+000000r 2               .global PixelClear
+000000r 2               .global PixelToggle
+000000r 2               .global DisplaySevenSegs
+000000r 2               
+000000r 2               .global DisplayTest
+000000r 2               .global DisplayTestHorizonal
+000000r 2               .global DisplayTestVertical
+000000r 2               .global DisplayTestLeds
+000000r 2               .global DisplayTestSevSeg
+000000r 2               
+000000r 2               .global DspMatrixLeftAddr
+000000r 2               
+000000r 1               .include "inc/memtest4.inc"
+000000r 2               .global PrintCR
+000000r 2               .global GetChar
+000000r 2               .global PrintByte
+000000r 2               .global Imprint
+000000r 2               
+000000r 2               .global MemoryTest
+000000r 2               .global MemoryTestLoop
+000000r 2               
+000000r 2               .globalzp StartAddr
+000000r 2               .globalzp EndAddr
+000000r 2               .globalzp DestAddr
+000000r 2               
+000000r 1               
+000000r 1               ; Display Addresses
+000000r 1               DspMatrixLedAddr     = __DISPLAY_BASE__ + $00    ; Bit map for the switch LEDs
+000000r 1               SevenSegLeftAddr     = __DISPLAY_BASE__ + $05
+000000r 1               SevenSegRightAddr    = __DISPLAY_BASE__ + $06
+000000r 1               DspMatrixLeftAddr    = __DISPLAY_BASE__ + $10    ; Bit map for the display (Left hand)
+000000r 1               DspMatrixRightAddr   = __DISPLAY_BASE__ + $20    ; Bit map for the display (Left hand)
+000000r 1               
+000000r 1               MatrixIndexMAX       = $10
+000000r 1               LedIndexMAX          = $08
+000000r 1               CursorIndexMAX       = $28
+000000r 1               
+000000r 1               .segment "ZEROPAGE"
+000000r 1               
+000000r 1               DisplayBuffer:
+000000r 1  xx xx xx xx  DisplayBufferLeft:   .res $10
+000004r 1  xx xx xx xx  
+000008r 1  xx xx xx xx  
+000010r 1  xx xx xx xx  DisplayBufferRight:  .res $10
+000014r 1  xx xx xx xx  
+000018r 1  xx xx xx xx  
+000020r 1               
+000020r 1  xx xx xx xx  DisplayBufferLEDs:   .res $10
+000024r 1  xx xx xx xx  
+000028r 1  xx xx xx xx  
+000030r 1               
+000030r 1  xx           MatrixIndex:         .res 1
+000031r 1  xx           LedIndex:            .res 1
+000032r 1  xx           CursorIndex:         .res 1     ; Scan column
+000033r 1               
+000033r 1               .segment "DATA"
+000000r 1  xx           state:               .res 1     ; The test state (0-4)
+000001r 1  xx           ledHorTestPattern:   .res 1
+000002r 1  xx           ledColCounter:       .res 1
+000003r 1  xx           ledRowCounter:       .res 1
+000004r 1  xx           sevenSegTestPattern: .res 1
+000005r 1               
+000005r 1               .segment "CODE"
+000000r 1               
+000000r 1               ; IQR
+000000r 1               IRQHandler:
+000000r 1  48 8A 48 98          PUSH_AXY                ; Push A, X, Y onto stack
+000004r 1  48           
+000005r 1                       ;
+000005r 1                       ; Handle the index counter
+000005r 1                       ; Used to copy from $40 (Left) & $50 (Right)
+000005r 1                       ;
+000005r 1  A9 00                LDA     #$00
+000007r 1  A6 rr                LDX     MatrixIndex
+000009r 1  E8                   INX
+00000Ar 1  E0 10                CPX     #MatrixIndexMAX
+00000Cr 1  D0 01                BNE     MatrixIndexNoOF
+00000Er 1  AA                   TAX
+00000Fr 1               MatrixIndexNoOF:
+00000Fr 1  86 rr                STX     MatrixIndex
+000011r 1                       ; Handle the LED index
+000011r 1                       ; All switch LEDs and 7 segment
+000011r 1  A6 rr                LDX     LedIndex
+000013r 1  EA                   NOP
+000014r 1  EA                   NOP
+000015r 1  EA                   NOP
+000016r 1  E8                   INX
+000017r 1  E0 08                CPX     #LedIndexMAX
+000019r 1  D0 02                BNE     LedIndexNoOF
+00001Br 1  A2 00                LDX     #$00
+00001Dr 1               LedIndexNoOF:
+00001Dr 1  86 rr                STX     LedIndex
+00001Fr 1  A6 rr                LDX     CursorIndex
+000021r 1  E8                   INX
+000022r 1  E0 28                CPX     #CursorIndexMAX
+000024r 1  D0 02                BNE     CursorIndexNoOF
+000026r 1  A2 00                LDX     #$00
+000028r 1               CursorIndexNoOF:
+000028r 1  86 rr                STX     CursorIndex
+00002Ar 1  A6 rr                LDX     MatrixIndex
+00002Cr 1  B5 rr                LDA     DisplayBufferLeft, X
+00002Er 1  9D rr rr             STA     DspMatrixLeftAddr, X
+000031r 1  B5 rr                LDA     DisplayBufferRight, X
+000033r 1  9D rr rr             STA     DspMatrixRightAddr, X
+000036r 1  A6 rr                LDX     LedIndex
+000038r 1  B5 rr                LDA     DisplayBufferLEDs, X
+00003Ar 1  9D rr rr             STA     DspMatrixLedAddr, X
+00003Dr 1                       ;
+00003Dr 1                       ; Highlight the cursor line
+00003Dr 1                       ;
+00003Dr 1  A6 rr                LDX     CursorIndex
+00003Fr 1  D0 05                BNE     IRQCleanup
+000041r 1  A9 FF                LDA     #$ff
+000043r 1  9D rr rr             STA     DspMatrixLeftAddr, X
+000046r 1               IRQCleanup:
+000046r 1  68 A8 68 AA          POP_AXY                 ; Pop A, X, Y from stack
+00004Ar 1  68           
+00004Br 1  58                   CLI
+00004Cr 1  40                   RTI
+00004Dr 1               
+00004Dr 1               Bit_to_mask:
+00004Dr 1                       ; Input:  X = bit number (0-7)
+00004Dr 1                       ; Output: A = mask with only that bit set
+00004Dr 1  A9 01                LDA     #$01
+00004Fr 1  F0 04        @loop:  BEQ     @end
+000051r 1  0A                   ASL     A
+000052r 1  CA                   DEX
+000053r 1  D0 FA                BNE     @loop
+000055r 1  60           @end:   RTS
+000056r 1               
+000056r 1               PixelSet:
+000056r 1                       ; Set a pixel in the display buffer
+000056r 1                       ; Y = column (0-31) (unmodified)
+000056r 1                       ; X = row (0-7)     (unmodified)
+000056r 1                       ;
+000056r 1  8A                   TXA
+000057r 1  48                   PHA
+000058r 1  20 rr rr             JSR     Bit_to_mask
+00005Br 1  19 rr rr             ORA     DisplayBuffer, Y
+00005Er 1  4C rr rr             JMP     PixelStore
+000061r 1               
+000061r 1               PixelClear:
+000061r 1                       ; Clear a pixel in the display buffer
+000061r 1                       ; Y = column (0-31) (unmodified)
+000061r 1                       ; X = row (0-7)     (unmodified)
+000061r 1                       ;
+000061r 1  8A                   TXA
+000062r 1  48                   PHA
+000063r 1  20 rr rr             JSR     Bit_to_mask
+000066r 1  49 FF                EOR     #$FF
+000068r 1  39 rr rr             AND     DisplayBuffer, Y
+00006Br 1  4C rr rr             JMP     PixelStore
+00006Er 1               
+00006Er 1               PixelToggle:
+00006Er 1                       ; Toggle a pixel in the display buffer
+00006Er 1                       ; Y = column (0-31) (unmodified)
+00006Er 1                       ; X = row (0-7)     (unmodified)
+00006Er 1                       ;
+00006Er 1  8A                   TXA
+00006Fr 1  48                   PHA
+000070r 1  20 rr rr             JSR     Bit_to_mask
+000073r 1  59 rr rr             EOR     DisplayBuffer, Y
+000076r 1               PixelStore:
+000076r 1  99 rr rr             STA     DisplayBuffer, Y
+000079r 1  68                   PLA
+00007Ar 1  AA                   TAX
+00007Br 1  60                   RTS
+00007Cr 1               
+00007Cr 1               DisplayTest:
+00007Cr 1                       ; Light up all pixels in the display buffer
+00007Cr 1  20 rr rr             JSR     DisplayTestHReset
+00007Fr 1  20 rr rr             JSR     DisplayTestVReset
+000082r 1  20 rr rr             JSR     DisplayTestLedsReset
+000085r 1  20 rr rr             JSR     DisplayTestSevSegReset
+000088r 1                       ;
+000088r 1  A9 00                LDA     #$00
+00008Ar 1  8D rr rr             STA     state
+00008Dr 1                       ; 0 - Horizontal
+00008Dr 1                       ; 1 - Vertical
+00008Dr 1                       ; 2 - LEDs
+00008Dr 1                       ; 3 - Seven Segment left
+00008Dr 1                       ; 4 - Seven Segment left
+00008Dr 1  1A                   INC
+00008Er 1  8D rr rr             STA     ledHorTestPattern
+000091r 1  8D rr rr             STA     sevenSegTestPattern
+000094r 1               DisplayTestLoop:
+000094r 1  20 rr rr             JSR     DisplayTestHorizonal
+000097r 1  20 rr rr             JSR     DisplayTestVertical
+00009Ar 1  20 rr rr             JSR     DisplayTestLeds
+00009Dr 1  20 rr rr             JSR     DisplayTestSevSeg
+0000A0r 1  18                   CLC
+0000A1r 1  90 F1                BCC     DisplayTestLoop                 ; Branch always
+0000A3r 1               
+0000A3r 1                       ;
+0000A3r 1                       ; Horizontal lines
+0000A3r 1                       ; Scan top to bottom a horizontal line
+0000A3r 1                       ;
+0000A3r 1               DisplayTestHorizonal:
+0000A3r 1  A2 0F                LDX     #MatrixIndexMAX - 1
+0000A5r 1  AD rr rr             LDA     ledHorTestPattern
+0000A8r 1               DTHColLoop:
+0000A8r 1  95 rr                STA     DisplayBufferLeft, X            ; Store the test value
+0000AAr 1  95 rr                STA     DisplayBufferRight, X
+0000ACr 1  CA                   DEX                                     ; Next column
+0000ADr 1  10 F9                BPL     DTHColLoop
+0000AFr 1                       ;
+0000AFr 1  2E rr rr             ROL     ledHorTestPattern               ; Next ROW
+0000B2r 1  90 05                BCC     DisplayTestReturn               ; Branch if more ROWs to go
+0000B4r 1                       ;
+0000B4r 1               DisplayTestHReset:
+0000B4r 1  A9 01                LDA     #$01
+0000B6r 1  8D rr rr             STA     ledHorTestPattern               ; Reinitiallise the test pattern
+0000B9r 1               DisplayTestReturn:
+0000B9r 1  60                   RTS
+0000BAr 1               
+0000BAr 1                       ;
+0000BAr 1                       ; Vertical lines
+0000BAr 1                       ; Scan left to right a vertical line on EACH half of the display
+0000BAr 1                       ;
+0000BAr 1               DisplayTestVertical:
+0000BAr 1  AE rr rr             LDX     ledColCounter
+0000BDr 1  A9 FF                LDA     #$FF                            ; All LEDs on to form a column
+0000BFr 1  95 rr                STA     DisplayBufferLeft, X            ; Store the test value
+0000C1r 1  95 rr                STA     DisplayBufferRight, X
+0000C3r 1  CE rr rr             DEC     ledColCounter                   ; Next column
+0000C6r 1  10 F1                BPL     DisplayTestReturn               ; Branch if more COLUMNS to go
+0000C8r 1                       ;
+0000C8r 1                       ; Decremented past 0
+0000C8r 1                       ;
+0000C8r 1               DisplayTestVReset:
+0000C8r 1  A5 0F                LDA     MatrixIndexMAX - 1
+0000CAr 1  8D rr rr             STA     ledColCounter
+0000CDr 1  60                   RTS
+0000CEr 1               
+0000CEr 1               DisplayTestLeds:
+0000CEr 1               DisplayTestLedsReset:
+0000CEr 1  60                   RTS
+0000CFr 1               
+0000CFr 1               DisplayTestSevSeg:
+0000CFr 1  AD rr rr             LDA     sevenSegTestPattern
+0000D2r 1  8D rr rr             STA     SevenSegLeftAddr                ; Store the test value
+0000D5r 1  8D rr rr             STA     SevenSegRightAddr
+0000D8r 1  2E rr rr             ROL     sevenSegTestPattern             ; Next ROW
+0000DBr 1  90 B7                BCC     DisplayTestLoop                 ; Branch if more ROWs to go
+0000DDr 1                       ;
+0000DDr 1               DisplayTestSevSegReset:
+0000DDr 1  A9 01                LDA     #$01
+0000DFr 1  8D rr rr             STA     sevenSegTestPattern            ; Reinitiallise the test pattern
+0000E2r 1  60                   RTS
+0000E3r 1               
+0000E3r 1               DisplayClear:
+0000E3r 1                       ; Clear the display buffer
+0000E3r 1  A2 00                LDX     #$00
+0000E5r 1               DisplayClearLoop:
+0000E5r 1  A9 00                LDA     #$00
+0000E7r 1  95 rr                STA     DisplayBufferLeft, X
+0000E9r 1  95 rr                STA     DisplayBufferRight, X
+0000EBr 1  E8                   INX
+0000ECr 1  E0 10                CPX     #MatrixIndexMAX
+0000EEr 1  D0 F5                BNE     DisplayClearLoop
+0000F0r 1  60                   RTS
+0000F1r 1               
+0000F1r 1               DisplaySevenSegs:
+0000F1r 1                       ; Display Reg.A to 2 * Sevent Segment Display
+0000F1r 1                       ; Y (unmodified)
+0000F1r 1                       ; X (unmodified)
+0000F1r 1                       ;
+0000F1r 1                       ; Write RAM test page MSB (Reg.A) to 7 segment display
+0000F1r 1                       ;
+0000F1r 1  48 8A 48             PUSH_AX                 ; Save A, X
+0000F4r 1  29 0F                AND     #$0f
+0000F6r 1  AA                   TAX
+0000F7r 1  BD rr rr             LDA     HEX_TABLE, X    ; Load segment pattern from table
+0000FAr 1  8D rr rr             STA     SevenSegRightAddr
+0000FDr 1  68                   PLA                     ; Restore Reg.A
+0000FEr 1  4A                   LSR     A
+0000FFr 1  4A                   LSR     A
+000100r 1  4A                   LSR     A
+000101r 1  4A                   LSR     A
+000102r 1  AA                   TAX
+000103r 1  BD rr rr             LDA     HEX_TABLE, X    ; Load segment pattern from table
+000106r 1  8D rr rr             STA     SevenSegLeftAddr
+000109r 1  68                   PLA
+00010Ar 1  AA                   TAX                     ; Restore Reg.X
+00010Br 1  60                   RTS
+00010Cr 1               
+00010Cr 1               ; Segment Table (Common Cathode)
+00010Cr 1               ; Indices 0-F
+00010Cr 1               HEX_TABLE:
+00010Cr 1  3F 06 5B 4F          .byte   $3F, $06, $5B, $4F, $66, $6D, $7D, $07  ; 0-7
+000110r 1  66 6D 7D 07  
+000114r 1  7F 6F 77 7C          .byte   $7F, $6F, $77, $7C, $39, $5E, $79, $71  ; 8-F
+000118r 1  39 5E 79 71  
+00011Br 1               

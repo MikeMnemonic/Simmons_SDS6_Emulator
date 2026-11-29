@@ -1,0 +1,51 @@
+ca65 V2.19 - Git dbcfa91
+Main file   : C:\Projects\Sandboxes\SVN\Simmons_SDS6\trunk\Test\SDS6MON\Source\fifo.s
+Current file: C:\Projects\Sandboxes\SVN\Simmons_SDS6\trunk\Test\SDS6MON\Source\fifo.s
+
+000000r 1               .include "inc/fifo.inc"
+000000r 2               .global FIFO_Init
+000000r 2               .global FIFO_Enqueue
+000000r 2               .global FIFO_Dequeue
+000000r 2               
+000000r 1               
+000000r 1               ; 16 bytes deep FIFO buffer for storing data
+000000r 1               .segment "ZEROPAGE"
+000000r 1  xx xx xx xx  FIFO_Buffer:    .res 16           ; FIFO buffer storage (16 bytes)
+000004r 1  xx xx xx xx  
+000008r 1  xx xx xx xx  
+000010r 1  xx           FIFO_Head:      .res 1            ; FIFO head index (0-15)
+000011r 1  xx           FIFO_Tail:      .res 1            ; FIFO tail index (0-15)
+000012r 1  xx           FIFO_Count:     .res 1            ; Number of bytes currently in FIFO
+000013r 1               
+000013r 1               .segment "CODE"
+000000r 1               
+000000r 1               ; Initialize FIFO
+000000r 1               FIFO_Init:
+000000r 1  A9 00                LDA     #$00
+000002r 1  85 rr                STA     FIFO_Head
+000004r 1  85 rr                STA     FIFO_Tail
+000006r 1  85 rr                STA     FIFO_Count
+000008r 1  60                   RTS
+000009r 1               
+000009r 1               ; Add a byte to the FIFO
+000009r 1               ; Input: A = byte to add
+000009r 1               FIFO_Enqueue:
+000009r 1  A6 rr                LDX     FIFO_Head
+00000Br 1  95 rr                STA     FIFO_Buffer, X      ; Store byte at head index
+00000Dr 1  E8                   INX
+00000Er 1  29 0F                AND     #$0F                ; Wrap around if needed (0-15)
+000010r 1  85 rr                STA     FIFO_Head           ; Update head index
+000012r 1  E6 rr                INC     FIFO_Count          ; Increment count
+000014r 1  60                   RTS
+000015r 1               
+000015r 1               ; Remove a byte from the FIFO
+000015r 1               ; Output: A = byte removed
+000015r 1               FIFO_Dequeue:
+000015r 1  A6 rr                LDX     FIFO_Tail
+000017r 1  B5 rr                LDA     FIFO_Buffer, X      ; Load byte at tail index
+000019r 1  E8                   INX
+00001Ar 1  29 0F                AND     #$0F                ; Wrap around if needed (0-15)
+00001Cr 1  85 rr                STA     FIFO_Tail           ; Update tail index
+00001Er 1  C6 rr                DEC     FIFO_Count          ; Decrement count
+000020r 1  60                   RTS
+000020r 1               

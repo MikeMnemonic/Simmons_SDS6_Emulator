@@ -1,0 +1,21 @@
+ca65 V2.19 - Git dbcfa91
+Main file   : C:\Projects\Sandboxes\SVN\Simmons_SDS6\trunk\Test\SDS6MON\Source\delay.s
+Current file: C:\Projects\Sandboxes\SVN\Simmons_SDS6\trunk\Test\SDS6MON\Source\delay.s
+
+000000r 1               .segment "CODE"
+000000r 1               
+000000r 1               ; Delay routine. Taken from the Apple II ROM routine at $FCA8.
+000000r 1               ; Delay in clock cycles is 13 + 27/2 * A + 5/2 * A * A
+000000r 1               ; Changes registers: A
+000000r 1               ; Also see: chapter 3 of "Assembly Cookbook for the Apple II/IIe"
+000000r 1               ; for more details on how to use it.
+000000r 1               
+000000r 1  38           WAIT:    SEC
+000001r 1  48           WAIT2:   PHA
+000002r 1  E9 01        WAIT3:   SBC   #$01
+000004r 1  D0 FC                 BNE   WAIT3
+000006r 1  68                    PLA              ; (13+27/2*A+5/2*A*A)
+000007r 1  E9 01                 SBC   #$01
+000009r 1  D0 F6                 BNE   WAIT2
+00000Br 1  60                    RTS
+00000Br 1               

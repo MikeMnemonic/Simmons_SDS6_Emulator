@@ -1,0 +1,127 @@
+Modules list:
+-------------
+SDS6MON.o:
+    CODE              Offs=000000  Size=0007C8  Align=00001  Fill=0000
+    DATA              Offs=000000  Size=000089  Align=00001  Fill=0000
+    ZEROPAGE          Offs=000000  Size=00000E  Align=00001  Fill=0000
+    VECTORS           Offs=000000  Size=000006  Align=00001  Fill=0000
+acia.o:
+    CODE              Offs=0007C8  Size=000029  Align=00001  Fill=0000
+delay.o:
+    CODE              Offs=0007F1  Size=00000C  Align=00001  Fill=0000
+via.o:
+    CODE              Offs=0007FD  Size=000012  Align=00001  Fill=0000
+memtest4.o:
+    CODE              Offs=00080F  Size=000118  Align=00001  Fill=0000
+    ZEROPAGE          Offs=00000E  Size=000003  Align=00001  Fill=0000
+display.o:
+    CODE              Offs=000927  Size=00011C  Align=00001  Fill=0000
+    DATA              Offs=000089  Size=000005  Align=00001  Fill=0000
+    ZEROPAGE          Offs=000011  Size=000033  Align=00001  Fill=0000
+switches.o:
+    CODE              Offs=000A43  Size=000047  Align=00001  Fill=0000
+    DATA              Offs=00008E  Size=000001  Align=00001  Fill=0000
+    ZEROPAGE          Offs=000044  Size=000046  Align=00001  Fill=0000
+fifo.o:
+    CODE              Offs=000A8A  Size=000021  Align=00001  Fill=0000
+    ZEROPAGE          Offs=00008A  Size=000013  Align=00001  Fill=0000
+
+
+Segment list:
+-------------
+Name                   Start     End    Size  Align
+----------------------------------------------------
+ZEROPAGE              000000  00009C  00009D  00001
+DATA                  000200  00028E  00008F  00001
+CODE                  00F000  00FAAA  000AAB  00001
+VECTORS               00FFFA  00FFFF  000006  00001
+
+
+Exports list by name:
+---------------------
+DestAddr                  000004 RLZ    DisplaySevenSegs          00FA18 RLA    
+DisplayTest               00F9A3 RLA    DisplayTestHorizonal      00F9CA RLA    
+DisplayTestLeds           00F9F5 RLA    DisplayTestSevSeg         00F9F6 RLA    
+DisplayTestVertical       00F9E1 RLA    DspMatrixLeftAddr         008010 REA    
+EndAddr                   000002 RLZ    FIFO_Enqueue              00FA93 RLA    
+FIFO_Init                 00FA8A RLA    GetChar                   00F7B8 RLA    
+IRQHandler                00F927 RLA    Imprint                   00F46F RLA    
+MemoryTest                00F811 RLA    MemoryTestLoop            00F8B7 RLA    
+PixelSet                  00F97D RLA    PrintByte                 00F4A0 RLA    
+PrintCR                   00F445 RLA    StartAddr                 000000 RLZ    
+__ACIA_BASE__             00A000 REA    __DISPLAY_BASE__          008000 REA    
+__VIA_BASE__              001234 REA    setup_acia                00F7C8 RLA    
+setup_via                 00F7FD RLA    
+
+
+Exports list by value:
+----------------------
+StartAddr                 000000 RLZ    EndAddr                   000002 RLZ    
+DestAddr                  000004 RLZ    __VIA_BASE__              001234 REA    
+__DISPLAY_BASE__          008000 REA    DspMatrixLeftAddr         008010 REA    
+__ACIA_BASE__             00A000 REA    PrintCR                   00F445 RLA    
+Imprint                   00F46F RLA    PrintByte                 00F4A0 RLA    
+GetChar                   00F7B8 RLA    setup_acia                00F7C8 RLA    
+setup_via                 00F7FD RLA    MemoryTest                00F811 RLA    
+MemoryTestLoop            00F8B7 RLA    IRQHandler                00F927 RLA    
+PixelSet                  00F97D RLA    DisplayTest               00F9A3 RLA    
+DisplayTestHorizonal      00F9CA RLA    DisplayTestVertical       00F9E1 RLA    
+DisplayTestLeds           00F9F5 RLA    DisplayTestSevSeg         00F9F6 RLA    
+DisplaySevenSegs          00FA18 RLA    FIFO_Init                 00FA8A RLA    
+FIFO_Enqueue              00FA93 RLA    
+
+
+Imports list:
+-------------
+DestAddr (SDS6MON.o):
+    memtest4.o                C:\Projects\Sandboxes\SVN\Simmons_SDS6\trunk\Test\SDS6MON\Source/inc/memtest4.inc:11
+DisplaySevenSegs (display.o):
+    SDS6MON.o                 C:\Projects\Sandboxes\SVN\Simmons_SDS6\trunk\Test\SDS6MON\Source/inc/display.inc:7
+DisplayTest (display.o):
+    SDS6MON.o                 C:\Projects\Sandboxes\SVN\Simmons_SDS6\trunk\Test\SDS6MON\Source/inc/display.inc:9
+DisplayTestHorizonal (display.o):
+    SDS6MON.o                 C:\Projects\Sandboxes\SVN\Simmons_SDS6\trunk\Test\SDS6MON\Source/inc/display.inc:10
+DisplayTestLeds (display.o):
+    SDS6MON.o                 C:\Projects\Sandboxes\SVN\Simmons_SDS6\trunk\Test\SDS6MON\Source/inc/display.inc:12
+DisplayTestSevSeg (display.o):
+    SDS6MON.o                 C:\Projects\Sandboxes\SVN\Simmons_SDS6\trunk\Test\SDS6MON\Source/inc/display.inc:13
+DisplayTestVertical (display.o):
+    SDS6MON.o                 C:\Projects\Sandboxes\SVN\Simmons_SDS6\trunk\Test\SDS6MON\Source/inc/display.inc:11
+DspMatrixLeftAddr (display.o):
+    switches.o                C:\Projects\Sandboxes\SVN\Simmons_SDS6\trunk\Test\SDS6MON\Source/inc/display.inc:15
+EndAddr (SDS6MON.o):
+    memtest4.o                C:\Projects\Sandboxes\SVN\Simmons_SDS6\trunk\Test\SDS6MON\Source/inc/memtest4.inc:10
+FIFO_Enqueue (fifo.o):
+    switches.o                C:\Projects\Sandboxes\SVN\Simmons_SDS6\trunk\Test\SDS6MON\Source/inc/fifo.inc:2
+FIFO_Init (fifo.o):
+    switches.o                C:\Projects\Sandboxes\SVN\Simmons_SDS6\trunk\Test\SDS6MON\Source/inc/fifo.inc:1
+GetChar (SDS6MON.o):
+    memtest4.o                C:\Projects\Sandboxes\SVN\Simmons_SDS6\trunk\Test\SDS6MON\Source/inc/memtest4.inc:2
+IRQHandler (display.o):
+    SDS6MON.o                 C:\Projects\Sandboxes\SVN\Simmons_SDS6\trunk\Test\SDS6MON\Source/inc/display.inc:3
+Imprint (SDS6MON.o):
+    memtest4.o                C:\Projects\Sandboxes\SVN\Simmons_SDS6\trunk\Test\SDS6MON\Source/inc/memtest4.inc:4
+MemoryTest (memtest4.o):
+    SDS6MON.o                 C:\Projects\Sandboxes\SVN\Simmons_SDS6\trunk\Test\SDS6MON\Source/inc/memtest4.inc:6
+MemoryTestLoop (memtest4.o):
+    SDS6MON.o                 C:\Projects\Sandboxes\SVN\Simmons_SDS6\trunk\Test\SDS6MON\Source/inc/memtest4.inc:7
+PixelSet (display.o):
+    SDS6MON.o                 C:\Projects\Sandboxes\SVN\Simmons_SDS6\trunk\Test\SDS6MON\Source/inc/display.inc:4
+PrintByte (SDS6MON.o):
+    memtest4.o                C:\Projects\Sandboxes\SVN\Simmons_SDS6\trunk\Test\SDS6MON\Source/inc/memtest4.inc:3
+PrintCR (SDS6MON.o):
+    memtest4.o                C:\Projects\Sandboxes\SVN\Simmons_SDS6\trunk\Test\SDS6MON\Source/inc/memtest4.inc:1
+StartAddr (SDS6MON.o):
+    memtest4.o                C:\Projects\Sandboxes\SVN\Simmons_SDS6\trunk\Test\SDS6MON\Source/inc/memtest4.inc:9
+__ACIA_BASE__ (SDS6MON.o):
+    acia.o                    C:\Projects\Sandboxes\SVN\Simmons_SDS6\trunk\Test\SDS6MON\Source/inc/acia.inc:1
+__DISPLAY_BASE__ (SDS6MON.o):
+    switches.o                C:\Projects\Sandboxes\SVN\Simmons_SDS6\trunk\Test\SDS6MON\Source/inc/switches.inc:1
+    display.o                 C:\Projects\Sandboxes\SVN\Simmons_SDS6\trunk\Test\SDS6MON\Source/inc/display.inc:1
+__VIA_BASE__ (SDS6MON.o):
+    via.o                     C:\Projects\Sandboxes\SVN\Simmons_SDS6\trunk\Test\SDS6MON\Source/./inc/via.inc:1
+setup_acia (acia.o):
+    SDS6MON.o                 C:\Projects\Sandboxes\SVN\Simmons_SDS6\trunk\Test\SDS6MON\Source/inc/acia.inc:3
+setup_via (via.o):
+    SDS6MON.o                 C:\Projects\Sandboxes\SVN\Simmons_SDS6\trunk\Test\SDS6MON\Source/inc/via.inc:3
+
