@@ -411,23 +411,33 @@ class SDS6ControlPanel:
     def _build_display(self, x0, y0):
         c = self._c
         c.create_rectangle(x0, y0, x0 + 92, y0 + 52, fill="#140404", outline="#000000", width=2)
-        w, h, slant = 22, 36, 0.12
+        # segments as pointed bars (like the LED segments), with the display's slight even lean
+        w, h, t, slant = 20, 38, 4, 0.05
         for digit in range(self.seven_segment.DIGIT_COUNT):
-            x, y = x0 + 16 + digit * 40, y0 + 8
+            x, y = x0 + 20 + digit * 38, y0 + 7
 
             def p(px, py):
                 return x + px + (h - py) * slant, y + py
-            lines = {
-                "a": (p(3, 0), p(w - 3, 0)),
-                "b": (p(w, 3), p(w, h / 2 - 3)),
-                "c": (p(w, h / 2 + 3), p(w, h - 3)),
-                "d": (p(3, h), p(w - 3, h)),
-                "e": (p(0, h / 2 + 3), p(0, h - 3)),
-                "f": (p(0, 3), p(0, h / 2 - 3)),
-                "g": (p(3, h / 2), p(w - 3, h / 2)),
+
+            def bar(x1, y1, x2, y2):
+                """Pointed bar from (x1, y1) to (x2, y2), horizontal or vertical, t wide."""
+                g, half = 1, t / 2
+                if y1 == y2:
+                    x1, x2 = x1 + g, x2 - g
+                    pts = ((x1, y1), (x1 + half, y1 - half), (x2 - half, y1 - half), (x2, y1),
+                           (x2 - half, y1 + half), (x1 + half, y1 + half))
+                else:
+                    y1, y2 = y1 + g, y2 - g
+                    pts = ((x1, y1), (x1 + half, y1 + half), (x1 + half, y2 - half), (x1, y2),
+                           (x1 - half, y2 - half), (x1 - half, y1 + half))
+                return [v for pt in pts for v in p(*pt)]
+            bars = {
+                "a": (0, 0, w, 0), "b": (w, 0, w, h / 2), "c": (w, h / 2, w, h),
+                "d": (0, h, w, h), "e": (0, h / 2, 0, h), "f": (0, 0, 0, h / 2),
+                "g": (0, h / 2, w, h / 2),
             }
-            segments = {name: c.create_line(*a, *b, fill=SEG_OFF, width=4, capstyle="round")
-                        for name, (a, b) in lines.items()}
+            segments = {name: c.create_polygon(bar(*b), fill=SEG_OFF, outline="")
+                        for name, b in bars.items()}
             dx, dy = p(w + 5, h)
             segments["dp"] = c.create_oval(dx - 2, dy - 2, dx + 2, dy + 2, fill=SEG_OFF,
                                            outline="")
