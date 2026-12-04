@@ -3,3 +3,9 @@ __pycache__/
 sds6_ram.bin
 build/
 dist/
+
+# MIDIEXT / cartridge ROM builds: local only (copy from E52_F44/build)
+Client (Python)/E52_cart.bin
+Client (Python)/F54_cart.bin
+Client (Python)/E52_midi.bin
+Client (Python)/F54_midi.bin
