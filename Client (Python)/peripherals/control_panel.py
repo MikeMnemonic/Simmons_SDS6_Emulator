@@ -1,4 +1,53 @@
+"""Tk front panel of the SDS6, drawn on one canvas to look like the real unit.
+
+Layout from a photo of the front panel: logo, LED matrix behind a smoked glass window with the
+printed grid (pattern numbers 1-99 in rows 1-4, channel numbers between steps 16 and 17),
+coloured bar markers for 6 / 8 / 9-step bars above it and beat brackets below it, channel select
+keys on the left, the white channel route strip on the right, the 32 step keys (blue every 4th),
+20 function keys in bracket outlines with red / green LEDs, the tempo knobs and the keypad box
+with the green LED and the 2-digit display. The TAP and MIDI OUT strips (emulator extras) sit
+below the panel.
+
+Mouse: keys press their switch; clicking a matrix LED toggles that hit (channel + step);
+drag a tempo knob to turn it.
+"""
 import math
+
+# ---------------------------------------------------------------- colours
+BG = "#1e1e20"             # panel paint
+GLASS = "#0b0909"          # matrix window
+GLASS_EDGE = "#3a3a3d"
+PRINT = "#dcdcdc"          # white printing
+PRINT_DIM = "#9a9a9a"
+LOGO = "#41a6ea"
+RED_MARK, BLUE_MARK, GREEN_MARK = "#d0503a", "#4a86c8", "#46a878"
+KEY_COLOURS = {"white": "#ecebe4", "yellow": "#f2dc3a", "blue": "#3d9bd6", "red": "#e0342c"}
+STEP_BLUE = "#4d9fcf"
+PRESSED = "#e08040"        # held step key / selected channel
+LED_OFF_DOT = "#3a1414"
+LED_HALO, LED_CORE, LED_HOT = "#5c0f1c", "#ff3c58", "#ffc8d2"
+LED_DIM_CORE = "#a02a3c"
+SEG_ON, SEG_OFF = "#ff2a2a", "#2c0a0a"
+
+# ---------------------------------------------------------------- geometry
+WIDTH, HEIGHT = 1280, 718
+PITCH = 30
+COL_X = [190 + PITCH * c for c in range(16)] + [700 + PITCH * c for c in range(16)]
+GAP_X = 670                                   # channel numbers between steps 16 and 17
+ROW_Y = [190 + PITCH * r for r in range(8)]
+GLASS_BOX = (162, 168, 1178, 422)
+STEP_KEY_TOP = 462
+FUNC_X = [80 + 62 * i for i in range(10)]
+FUNC_ROWS = (548, 628)                        # key tops of the two function key rows
+KEY = 30                                      # function / keypad key size
+KEYPAD_X = [870 + 82 * j for j in range(5)]
+KEYPAD_ROWS = (600, 652)
+KNOBS = ((745, 577), (745, 647))              # COARSE, FINE centres
+
+
+def _x(step):
+    """Centre x of step 1..32."""
+    return COL_X[step - 1]
 
 
 class SDS6ControlPanel:
@@ -6,9 +55,7 @@ class SDS6ControlPanel:
 
     POTENTIOMETER_START_ANGLE = 315
     POTENTIOMETER_SWEEP = 270
-    POTENTIOMETER_SIZE = 64
-    POTENTIOMETER_CENTER = POTENTIOMETER_SIZE / 2
-    POTENTIOMETER_POINTER_LENGTH = 22
+    POTENTIOMETER_POINTER_LENGTH = 14
 
     def __init__(self, keypad, seven_segment, matrix_display, matrix_switch, keyboard):
         self.keypad = keypad
@@ -19,25 +66,24 @@ class SDS6ControlPanel:
         self._started = False
         self._root = None
         self._tk = None
-        self._buttons = {}
+        self._c = None                      # the panel canvas
+        self._cache = {}                    # item -> last fill (only changed items are redrawn)
+        self._keypad_faces = {}             # digit -> (item, colour)
         self._segments = []
-        self._canvas = None
-        self._green_led_canvas = None
         self._green_led = None
-        self._matrix_canvas = None
-        self._matrix_leds = []
-        self._horizontal_switch_canvas = None
-        self._vertical_switch_canvas = None
-        self._horizontal_switches = []
-        self._vertical_switches = []
-        self._keyboard_buttons = []
+        self._matrix_leds = []              # [row][column] -> (halo, core, hot)
+        self._step_keys = []
+        self._channel_keys = []             # (row value for matrix_switch, item)
+        self._keyboard_faces = []
         self._keyboard_leds = []
         self._potentiometer_values = [128, 128]
-        self._potentiometer_widgets = []
+        self._potentiometer_pointers = []
         self.on_potentiometer = None        # callback(coarse, fine) when a pot moves
         self.midi_monitor = None            # MidiMonitor: shown in the MIDI OUT strip
         self._midi_text = None
         self._midi_count = None
+        self.tap_inputs = None              # TapInputs: TAP strip + PC keys 1-8 (E44/F44)
+        self._tap_buttons = []
 
     def run(self):
         """Run the shared Tk event loop on the caller's main thread."""
@@ -54,56 +100,29 @@ class SDS6ControlPanel:
             self._tk = tk
             self._root = tk.Tk()
             self._root.title("SDS6 Controls")
-            self._root.configure(bg="#000000")
+            self._root.configure(bg=BG)
             self._root.resizable(False, False)
 
-            container = tk.Frame(self._root, padx=10, pady=10, bg="#000000")
-            container.pack()
+            self._c = tk.Canvas(self._root, width=WIDTH, height=HEIGHT, background=BG,
+                                highlightthickness=0)
+            self._c.pack()
+            self._build_panel()
 
-            matrix_frame = tk.LabelFrame(
-                container, text="LED Matrix", padx=8, pady=8, bg="#000000", fg="#ffffff"
-            )
-            matrix_frame.grid(
-                row=0, column=0, columnspan=3, sticky="ew", pady=(0, 10)
-            )
-            self._build_matrix(matrix_frame)
-
-            keypad_frame = tk.LabelFrame(
-                container, text="KEYPAD", padx=8, pady=8, bg="#000000", fg="#ffffff"
-            )
-            keypad_frame.grid(row=2, column=2, sticky="nsew", pady=(10, 0))
-
-            keypad_body = tk.Frame(keypad_frame, bg="#000000")
-            keypad_body.pack()
-
-            display_frame = tk.Frame(keypad_body, bg="#000000")
-            display_frame.grid(row=0, column=2)
-            self._build_display(display_frame)
-
-            green_led_canvas = self._build_green_led(keypad_body)
-            green_led_canvas.grid(row=0, column=1, sticky="n", padx=(0, 8))
-
-            keypad_controls = tk.Frame(keypad_body, bg="#000000")
-            keypad_controls.grid(row=1, column=1, columnspan=2, pady=(10, 0))
-            self._build_keypad(keypad_controls)
-
-            keyboard_frame = tk.Frame(container, padx=0, pady=0, bg="#000000")
-            keyboard_frame.grid(row=2, column=0, sticky="n", pady=(10, 0))
-            self._build_keyboard(keyboard_frame)
-
-            potentiometer_frame = tk.LabelFrame(
-                container, text="TEMPO", padx=8, pady=8, bg="#000000", fg="#ffffff"
-            )
-            potentiometer_frame.grid(row=2, column=1, sticky="nsew", pady=(10, 0))
-            self._build_potentiometers(potentiometer_frame)
-            for index, value in enumerate(self._potentiometer_values):
-                self._set_potentiometer(index, value)       # draw the pointers at the start values
+            extras = tk.Frame(self._root, padx=10, bg=BG)
+            extras.pack(fill="x", pady=(0, 8))
+            if self.tap_inputs is not None:
+                tap_frame = tk.LabelFrame(
+                    extras, text="TAP (E44/F44 firmware) - PC keys 1-8", padx=8, pady=4,
+                    bg=BG, fg=PRINT
+                )
+                tap_frame.pack(fill="x", pady=(0, 6))
+                self._build_taps(tap_frame)
 
             if self.midi_monitor is not None:
                 midi_frame = tk.LabelFrame(
-                    container, text="MIDI OUT", padx=8, pady=4, bg="#000000", fg="#ffffff"
+                    extras, text="MIDI OUT", padx=8, pady=4, bg=BG, fg=PRINT
                 )
-                midi_frame.grid(row=3, column=0, columnspan=3, sticky="ew", pady=(10, 0))
+                midi_frame.pack(fill="x")
                 self._build_midi_monitor(midi_frame)
 
             self._root.protocol("WM_DELETE_WINDOW", self._root.destroy)
@@ -113,135 +132,229 @@ class SDS6ControlPanel:
             # The emulator remains usable in headless environments.
             self._root = None
 
-    def _build_keypad(self, parent):
-        for row, key_row in enumerate(self.keypad.TELEPHONE_LAYOUT):
-            for column, key in enumerate(key_row):
-                options = {"text": key, "width": 4, "height": 2}
-                if key in "0123456789":
-                    options["command"] = lambda value=key: self.keypad.press_key(value)
+    # ------------------------------------------------------------ drawing helpers
+    def _text(self, x, y, text, size=8, fill=PRINT, bold=True, anchor="center", family="Arial"):
+        return self._c.create_text(x, y, text=text, fill=fill, anchor=anchor, justify="center",
+                                   font=(family, size, "bold" if bold else "normal"))
+
+    def _clickable(self, item, action):
+        self._c.tag_bind(item, "<Button-1>", lambda event: action())
+        self._c.tag_bind(item, "<Enter>", lambda event: self._c.configure(cursor="hand2"))
+        self._c.tag_bind(item, "<Leave>", lambda event: self._c.configure(cursor=""))
+
+    def _bracket(self, x, top, bottom, half=22, foot=4):
+        """The white [ ] outline printed around each key."""
+        c = self._c
+        for side in (-1, 1):
+            edge = x + side * half
+            c.create_line(edge - side * foot, top, edge, top, edge, bottom,
+                          edge - side * foot, bottom, fill=PRINT, width=1)
+
+    def _key(self, x, top, colour, size=KEY):
+        """A square key cap; returns the face item."""
+        c = self._c
+        c.create_rectangle(x - size / 2 + 2, top + 3, x + size / 2 + 2, top + size + 3,
+                           fill="#0a0a0a", outline="")                        # shadow
+        return c.create_rectangle(x - size / 2, top, x + size / 2, top + size,
+                                  fill=colour, outline="#8a8a86", width=1)
+
+    def _set(self, item, fill):
+        if self._cache.get(item) != fill:
+            self._cache[item] = fill
+            self._c.itemconfigure(item, fill=fill)
+
+    def _show(self, item, visible):
+        key = (item, "state")
+        if self._cache.get(key) != visible:
+            self._cache[key] = visible
+            self._c.itemconfigure(item, state="normal" if visible else "hidden")
+
+    # ------------------------------------------------------------ the panel
+    def _build_panel(self):
+        c = self._c
+        c.create_rectangle(1, 1, WIDTH - 2, HEIGHT - 2, outline="#2c2c2f", width=2)
+        self._build_logo()
+        self._build_matrix()
+        self._build_keyboard()
+        self._build_potentiometers()
+        self._build_keypad()
+
+    def _build_logo(self):
+        c = self._c
+        x0, y0, x1, y1, r = 40, 20, 470, 88, 10
+        for (ax, ay), start in (((x0, y0), 90), ((x1 - 2 * r, y0), 0),
+                                ((x0, y1 - 2 * r), 180), ((x1 - 2 * r, y1 - 2 * r), 270)):
+            c.create_arc(ax, ay, ax + 2 * r, ay + 2 * r, start=start, extent=90,
+                         style="arc", outline=LOGO)
+        c.create_line(x0 + r, y0, x1 - r, y0, fill=LOGO)
+        c.create_line(x0 + r, y1, x1 - r, y1, fill=LOGO)
+        c.create_line(x0, y0 + r, x0, y1 - r, fill=LOGO)
+        c.create_line(x1, y0 + r, x1, y1 - r, fill=LOGO)
+        c.create_text((x0 + x1) / 2, (y0 + y1) / 2 + 1, text="SIMMONS SDS6", fill=LOGO,
+                      font=("Century Gothic", 38))
+
+    def _build_matrix(self):
+        c = self._c
+        gx0, gy0, gx1, gy1 = GLASS_BOX
+
+        # step numbers and the bar markers (6-step bars red, 8 blue, 9 green; R = repeat)
+        for step in range(1, 33):
+            self._text(_x(step), 112, str(step), 7)
+        marks = ((RED_MARK, 128, ((7, "2"), (13, "3"), (19, "4"), (25, "R")), -4),
+                 (GREEN_MARK, 140, ((10, "2"), (19, "3"), (28, "R")), 4),
+                 (BLUE_MARK, 152, ((9, "2"), (17, "3"), (25, "4")), 2))
+        for colour, y, items, offset in marks:
+            for step, label in items:
+                self._text(_x(step), y, label, 7, fill=colour)
+                c.create_line(_x(step) + offset, y + 6, _x(step) + offset, gy0, fill=colour)
+        self._text(GAP_X, 140, "◄——  MATRIX  ——►", 7)
+
+        # glass window
+        c.create_rectangle(gx0 - 3, gy0 - 3, gx1 + 3, gy1 + 3, fill=GLASS_EDGE, outline="")
+        c.create_rectangle(gx0, gy0, gx1, gy1, fill=GLASS, outline="#000000")
+        c.create_line(gx0 + 2, gy0 + 2, gx1 - 2, gy0 + 2, fill="#26262a")  # top reflection
+
+        # coloured bar lines behind the grid
+        for colour, _, items, offset in marks:
+            for step, _ in items:
+                c.create_line(_x(step) + offset, gy0 + 4, _x(step) + offset, gy1 - 4,
+                              fill=colour, dash=(6, 4))
+
+        # printed grid: dashes between the LED positions, pattern numbers 1-99 in rows 1-4
+        xs = COL_X[:16] + [GAP_X] + COL_X[16:]
+        for r, y in enumerate(ROW_Y):
+            for a, b in zip(xs, xs[1:]):
+                c.create_line(a + 8, y, b - 8, y, fill=PRINT, width=2)
+            c.create_line(gx0 + 6, y, xs[0] - 8, y, fill=PRINT, width=2)
+            self._text(GAP_X, y, str(r + 1), 7)
+            for col, x in enumerate(COL_X):
+                if r < 7:
+                    c.create_line(x, y + 8, x, y + PITCH - 8, fill=PRINT, width=2)
+                number = 32 * r + col + 1
+                if number <= 99:
+                    self._text(x, y, str(number), 7)
                 else:
-                    options["state"] = self._tk.DISABLED
+                    c.create_oval(x - 2, y - 2, x + 2, y + 2, fill=LED_OFF_DOT, outline="")
+        for col, x in enumerate(COL_X):
+            c.create_line(x, gy0 + 4, x, ROW_Y[0] - 8, fill=PRINT, width=2)
 
-                button = self._tk.Button(
-                    parent,
-                    bg="#000000",
-                    fg="#ffffff",
-                    activebackground="#000000",
-                    activeforeground="#ffffff",
-                    highlightbackground="#000000",
-                    **options,
-                )
-                button.grid(row=row, column=column, padx=2, pady=2)
-                self._buttons[key] = button
+        # the LEDs: halo + core + hot spot, hidden while off
+        for r, y in enumerate(ROW_Y):
+            row = []
+            for x in COL_X:
+                halo = c.create_oval(x - 11, y - 11, x + 11, y + 11, fill=LED_HALO, outline="")
+                core = c.create_oval(x - 6, y - 6, x + 6, y + 6, fill=LED_CORE, outline="")
+                hot = c.create_oval(x - 2.5, y - 3, x + 2, y + 1.5, fill=LED_HOT, outline="")
+                for item in (halo, core, hot):
+                    c.itemconfigure(item, state="hidden")
+                row.append((halo, core, hot))
+            self._matrix_leds.append(row)
+        c.bind("<Button-1>", self._click_matrix_led, add="+")
 
-    def _build_keyboard(self, parent):
-        for row in range(self.keyboard.ROWS):
-            row_frame = self._tk.Frame(parent, bg="#000000")
-            row_frame.pack()
-            for column in range(self.keyboard.COLUMNS):
-                switch_index = row * self.keyboard.COLUMNS + column
-                group = self._tk.Frame(
-                    row_frame,
-                    width=76,
-                    height=86,
-                    borderwidth=0,
-                    relief=self._tk.FLAT,
-                    padx=3,
-                    pady=3,
-                    background="#000000",
-                )
-                group.grid(row=0, column=column, padx=2, pady=2)
-                group.pack_propagate(False)
-                group.grid_propagate(False)
+        # channel select keys
+        self._text(84, 148, "CHANNEL\nSELECT", 7)
+        for n, y in enumerate(ROW_Y, start=1):
+            face = self._key(84, y - 12, KEY_COLOURS["white"], size=24)
+            self._text(110, y, str(n), 7)
+            row_value = self.matrix_switch.HEIGHT - n       # matrix_switch row (7 = channel 1)
+            self._clickable(face, lambda value=row_value: self.matrix_switch.select_vertical(value))
+            self._channel_keys.append((row_value, face))
 
-                led_canvas = self._tk.Canvas(
-                    group,
-                    width=28,
-                    height=12,
-                    background="#000000",
-                    highlightthickness=0,
-                )
-                led_canvas.pack(pady=(2, 0))
-                if switch_index in (9, 19):
-                    led_items = (
-                        led_canvas.create_oval(
-                            10,
-                            2,
-                            17,
-                            9,
-                            fill="#d0c020" if switch_index == 19 else "#406040",
-                            outline="#101010",
-                        ),
-                    )
-                else:
-                    led_items = (
-                        led_canvas.create_oval(
-                            3, 2, 10, 9, fill="#602020", outline="#101010"
-                        ),
-                        led_canvas.create_oval(
-                            17, 2, 24, 9, fill="#406040", outline="#101010"
-                        ),
-                    )
+        # channel route strip
+        self._text(1225, 148, "CHANNEL\nROUTE", 7)
+        c.create_rectangle(1200, gy0 - 6, 1252, gy1 + 6, fill="#ecebe6", outline="#bdbdb8")
+        for y in ROW_Y:
+            c.create_line(gx1 + 6, y, 1196, y, fill=PRINT, width=2)
 
-                button = self._tk.Button(
-                    group,
-                    width=4,
-                    height=2,
-                    bg="#000000",
-                    fg="#ffffff",
-                    background=self.keyboard.SWITCH_CONFIG[switch_index][4],
-                    activebackground=self.keyboard.SWITCH_CONFIG[switch_index][4],
-                    command=lambda value=switch_index: self.keyboard.toggle_switch(value),
-                )
-                button.pack()
-                self._tk.Label(
-                    group,
-                    text=self.keyboard.SWITCH_CONFIG[switch_index][0],
-                    background="#000000",
-                    foreground="#ffffff",
-                    width=14,
-                    wraplength=80,
-                ).pack()
-                self._keyboard_buttons.append(button)
-                self._keyboard_leds.append((led_canvas, led_items))
+        # beat brackets: 6-step bars in 3s (red), 4s (blue), 3s (green)
+        red_y, blue_y, green_y = 432, 442, 452
+        for start in (1, 7, 13, 19):
+            c.create_line(_x(start), STEP_KEY_TOP - 2, _x(start), red_y, _x(start + 3), red_y,
+                          _x(start + 3), red_y + 6, fill=RED_MARK)
+        c.create_line(_x(1), blue_y, _x(29), blue_y, fill=BLUE_MARK)
+        for step in range(1, 30, 4):
+            c.create_line(_x(step), blue_y, _x(step), STEP_KEY_TOP - 2, fill=BLUE_MARK)
+        c.create_line(_x(1), green_y, _x(25), green_y, fill=GREEN_MARK)
+        for step in range(1, 26, 3):
+            c.create_line(_x(step), green_y, _x(step), STEP_KEY_TOP - 2, fill=GREEN_MARK)
 
-    def _build_potentiometers(self, parent):
-        for index, label in enumerate(("COARSE", "FINE")):
-            self._tk.Label(parent, text=label, bg="#000000", fg="#ffffff").pack()
-            canvas = self._tk.Canvas(
-                parent,
-                width=self.POTENTIOMETER_SIZE,
-                height=self.POTENTIOMETER_SIZE,
-                background="#000000",
-                highlightthickness=0,
-            )
-            canvas.pack(pady=(0, 8) if index == 0 else 0)
-            canvas.create_oval(6, 6, 58, 58, fill="#d9d9d9", outline="#151515")
-            pointer = canvas.create_line(
-                self.POTENTIOMETER_CENTER,
-                self.POTENTIOMETER_CENTER,
-                self.POTENTIOMETER_CENTER + 16,
-                self.POTENTIOMETER_CENTER + 16,
-                fill="#000000",
-                width=3,
-            )
-            self._potentiometer_widgets.append((canvas, pointer))
-            canvas.bind(
-                "<Button-1>",
-                lambda event, value_index=index: self._rotate_potentiometer(
-                    value_index, event
-                ),
-            )
-            canvas.bind(
-                "<B1-Motion>",
-                lambda event, value_index=index: self._rotate_potentiometer(
-                    value_index, event
-                ),
-            )
+        # step keys
+        for col in range(self.matrix_switch.WIDTH):
+            face = self._key(COL_X[col], STEP_KEY_TOP, self._step_colour(col), size=24)
+            self._text(COL_X[col], STEP_KEY_TOP + 36, str(col + 1), 7)
+            self._clickable(face, lambda value=col: self.matrix_switch.press_horizontal(value))
+            self._step_keys.append(face)
+
+    @staticmethod
+    def _step_colour(column):
+        return STEP_BLUE if column % 4 == 0 else KEY_COLOURS["white"]
+
+    def _click_matrix_led(self, event):
+        """A click on the glass toggles the hit nearest to it (channel + step)."""
+        gx0, gy0, gx1, gy1 = GLASS_BOX
+        if not (gx0 <= event.x <= gx1 and gy0 <= event.y <= gy1):
+            return
+        column = min(range(len(COL_X)), key=lambda i: abs(COL_X[i] - event.x))
+        row = min(range(len(ROW_Y)), key=lambda i: abs(ROW_Y[i] - event.y))   # 0 = channel 1
+        if abs(COL_X[column] - event.x) > PITCH / 2 or abs(ROW_Y[row] - event.y) > PITCH / 2:
+            return
+        if column < self.matrix_display.WIDTH and row < self.matrix_display.HEIGHT:
+            self.matrix_switch.press_led(column, row)
+
+    def _build_keyboard(self):
+        c = self._c
+        for index, (name, *_, colour) in enumerate(self.keyboard.SWITCH_CONFIG):
+            row, col = divmod(index, self.keyboard.COLUMNS)
+            x, top = FUNC_X[col], FUNC_ROWS[row]
+            self._bracket(x, top - 16, top + KEY + 4)
+            if index in (9, 19):                       # ENTER: green only, ABORT: yellow only
+                leds = (c.create_oval(x + 4, top - 12, x + 10, top - 6, outline=""),)
+            else:
+                leds = (c.create_oval(x - 10, top - 12, x - 4, top - 6, outline=""),
+                        c.create_oval(x + 4, top - 12, x + 10, top - 6, outline=""))
+            face = self._key(x, top, KEY_COLOURS.get(colour, colour))
+            self._text(x, top + KEY + 8, name.replace("\r", "\n"), 7, anchor="n",
+                       family="Arial Narrow")
+            self._clickable(face, lambda value=index: self.keyboard.toggle_switch(value))
+            self._keyboard_faces.append((face, KEY_COLOURS.get(colour, colour)))
+            self._keyboard_leds.append(leds)
+
+    def _build_potentiometers(self):
+        c = self._c
+        x = KNOBS[0][0]
+        self._text(x, 534, "TEMPO", 7)
+        c.create_line(x - 34, 546, x - 34, 534, x - 24, 534, fill=PRINT)
+        c.create_line(x + 34, 546, x + 34, 534, x + 24, 534, fill=PRINT)
+        for index, ((kx, ky), label) in enumerate(zip(KNOBS, ("COARSE", "FINE"))):
+            for angle in (self.POTENTIOMETER_START_ANGLE,
+                          self.POTENTIOMETER_START_ANGLE + self.POTENTIOMETER_SWEEP):
+                a = math.radians(angle)
+                c.create_line(kx + 22 * math.cos(a), ky - 22 * math.sin(a),
+                              kx + 28 * math.cos(a), ky - 28 * math.sin(a), fill=PRINT, width=2)
+            c.create_line(kx - 28, ky, kx - 22, ky, fill=PRINT, width=2)
+            c.create_line(kx + 22, ky, kx + 28, ky, fill=PRINT, width=2)
+            c.create_oval(kx - 19, ky - 19, kx + 19, ky + 19, fill="#0e0e0e",
+                          outline="#5a5a5a", tags=(f"knob{index}",))
+            for k in range(28):                                    # knurled skirt
+                a = 2 * math.pi * k / 28
+                c.create_line(kx + 14 * math.cos(a), ky + 14 * math.sin(a),
+                              kx + 18 * math.cos(a), ky + 18 * math.sin(a),
+                              fill="#6a6a6a", tags=(f"knob{index}",))
+            c.create_oval(kx - 12, ky - 12, kx + 12, ky + 12, fill="#181818",
+                          outline="#303030", tags=(f"knob{index}",))
+            pointer = c.create_line(kx, ky, kx, ky - 14, fill="#f4f4f4", width=3,
+                                    capstyle="round", tags=(f"knob{index}",))
+            self._text(kx, ky + 31, label, 7)
+            self._potentiometer_pointers.append(pointer)
+            for event in ("<Button-1>", "<B1-Motion>"):
+                c.tag_bind(f"knob{index}", event,
+                           lambda e, value_index=index: self._rotate_potentiometer(value_index, e))
+        for index, value in enumerate(self._potentiometer_values):
+            self._set_potentiometer(index, value)                  # pointers at the start values
 
     def _rotate_potentiometer(self, index, event):
-        center = self.POTENTIOMETER_CENTER
-        angle = math.degrees(math.atan2(center - event.y, event.x - center))
+        kx, ky = KNOBS[index]
+        angle = math.degrees(math.atan2(ky - event.y, event.x - kx))
         if angle < 0:
             angle += 360
         if angle < self.POTENTIOMETER_START_ANGLE:
@@ -259,208 +372,116 @@ class SDS6ControlPanel:
         self._potentiometer_values[index] = int(float(value))
         if self.on_potentiometer:
             self.on_potentiometer(*self._potentiometer_values)
-        if index >= len(self._potentiometer_widgets):
+        if index >= len(self._potentiometer_pointers):
             return
-        canvas, pointer = self._potentiometer_widgets[index]
+        kx, ky = KNOBS[index]
         angle = math.radians(
             self.POTENTIOMETER_START_ANGLE
             + self._potentiometer_values[index]
             * self.POTENTIOMETER_SWEEP
             / 255
         )
-        endpoint = (
-            self.POTENTIOMETER_CENTER
-            + self.POTENTIOMETER_POINTER_LENGTH * math.cos(angle),
-            self.POTENTIOMETER_CENTER
-            - self.POTENTIOMETER_POINTER_LENGTH * math.sin(angle),
-        )
-        canvas.coords(
-            pointer,
-            self.POTENTIOMETER_CENTER,
-            self.POTENTIOMETER_CENTER,
-            *endpoint,
+        self._c.coords(
+            self._potentiometer_pointers[index],
+            kx, ky,
+            kx + self.POTENTIOMETER_POINTER_LENGTH * math.cos(angle),
+            ky - self.POTENTIOMETER_POINTER_LENGTH * math.sin(angle),
         )
 
     def get_potentiometer_values(self):
         """Return the current values of the two potentiometers."""
         return tuple(self._potentiometer_values)
 
-    def _build_display(self, parent):
-        scale = 0.35
-        self._canvas = self._tk.Canvas(
-            parent,
-            width=84,
-            height=64,
-            background="#151515",
-            highlightthickness=0,
-        )
-        self._canvas.pack()
+    def _build_keypad(self):
+        c = self._c
+        x0, y0, x1, y1 = 820, 526, 1250, 708
+        c.create_line(990, y0, x0, y0, x0, y1, x1, y1, x1, y0, 1080, y0, fill=PRINT)
+        self._text(1035, y0, "KEYPAD", 7)
+        self._green_led = c.create_oval(856, 551, 864, 559, fill="#1e4a28", outline="")
+        self._build_display(965, 538)
+        for row, keys in enumerate(self.keypad.TELEPHONE_LAYOUT):
+            for col, key in enumerate(keys):
+                x, top = KEYPAD_X[col], KEYPAD_ROWS[row]
+                self._bracket(x, top - 6, top + KEY + 4, half=24)
+                face = self._key(x, top, KEY_COLOURS["white"])
+                self._text(x, top + KEY + 10, key, 7)
+                self._clickable(face, lambda value=key: self.keypad.press_key(value))
+                self._keypad_faces[key] = (face, KEY_COLOURS["white"])
 
+    def _build_display(self, x0, y0):
+        c = self._c
+        c.create_rectangle(x0, y0, x0 + 92, y0 + 52, fill="#140404", outline="#000000", width=2)
+        w, h, slant = 22, 36, 0.12
         for digit in range(self.seven_segment.DIGIT_COUNT):
-            x_offset = (15 + digit * 115) * scale
-            y_offset = 20 * scale
+            x, y = x0 + 16 + digit * 40, y0 + 8
+
+            def p(px, py):
+                return x + px + (h - py) * slant, y + py
             lines = {
-                "a": ((x_offset + 20 * scale, y_offset), (x_offset + 75 * scale, y_offset)),
-                "b": ((x_offset + 80 * scale, y_offset + 8 * scale), (x_offset + 80 * scale, y_offset + 68 * scale)),
-                "c": ((x_offset + 80 * scale, y_offset + 82 * scale), (x_offset + 80 * scale, y_offset + 142 * scale)),
-                "d": ((x_offset + 20 * scale, y_offset + 150 * scale), (x_offset + 75 * scale, y_offset + 150 * scale)),
-                "e": ((x_offset + 15 * scale, y_offset + 82 * scale), (x_offset + 15 * scale, y_offset + 142 * scale)),
-                "f": ((x_offset + 15 * scale, y_offset + 8 * scale), (x_offset + 15 * scale, y_offset + 68 * scale)),
-                "g": ((x_offset + 20 * scale, y_offset + 75 * scale), (x_offset + 75 * scale, y_offset + 75 * scale)),
+                "a": (p(3, 0), p(w - 3, 0)),
+                "b": (p(w, 3), p(w, h / 2 - 3)),
+                "c": (p(w, h / 2 + 3), p(w, h - 3)),
+                "d": (p(3, h), p(w - 3, h)),
+                "e": (p(0, h / 2 + 3), p(0, h - 3)),
+                "f": (p(0, 3), p(0, h / 2 - 3)),
+                "g": (p(3, h / 2), p(w - 3, h / 2)),
             }
-            digit_segments = {}
-            for name, (start, end) in lines.items():
-                digit_segments[name] = self._canvas.create_line(
-                    *start, *end, fill="#3a1010", width=4
-                )
-            digit_segments["dp"] = self._canvas.create_oval(
-                x_offset + 87 * scale,
-                y_offset + 140 * scale,
-                x_offset + 99 * scale,
-                y_offset + 152 * scale,
-                fill="#3a1010",
-                outline="",
-            )
-            self._segments.append(digit_segments)
+            segments = {name: c.create_line(*a, *b, fill=SEG_OFF, width=4, capstyle="round")
+                        for name, (a, b) in lines.items()}
+            dx, dy = p(w + 5, h)
+            segments["dp"] = c.create_oval(dx - 2, dy - 2, dx + 2, dy + 2, fill=SEG_OFF,
+                                           outline="")
+            self._segments.append(segments)
 
-    def _build_green_led(self, parent):
-        self._green_led_canvas = self._tk.Canvas(
+    # ------------------------------------------------------------ extras below the panel
+    def _build_taps(self, parent):
+        """Tap 1-8 = voice 1-8 (key row $FE of columns $20-$27). PC keys 1-8 press them too
+        (the top-row and numeric-pad digits); auto-repeat while a key is held keeps it pressed."""
+        for n in range(1, self.tap_inputs.COUNT + 1):
+            button = self._tk.Button(
+                parent,
+                text=str(n),
+                width=6,
+                bg="#000000",
+                fg="#ffffff",
+                activebackground="#303030",
+                activeforeground="#ffffff",
+                command=lambda value=n: self.tap_inputs.tap(value),
+            )
+            button.grid(row=0, column=n - 1, padx=3, pady=2)
+            self._tap_buttons.append(button)
+        self._tk.Label(
             parent,
-            width=50,
-            height=50,
-            background=parent.cget("background"),
-            highlightthickness=0,
-        )
-        self._green_led = self._green_led_canvas.create_oval(
-            21, 21, 30, 30, fill="#406040", outline="#203020"
-        )
-        return self._green_led_canvas
+            text="stopped: plays the voice   running: also records it in the current step",
+            bg=BG,
+            fg="#808080",
+            font=("Consolas", 8),
+        ).grid(row=0, column=self.tap_inputs.COUNT, padx=(12, 0), sticky="w")
+        self._root.bind("<KeyPress>", self._tap_key)
 
-    def _click_matrix_led(self, event, cell_size):
-        column = int(event.x // cell_size)
-        row = int(event.y // cell_size)                 # 0 = top row = channel 1
-        if 0 <= column < self.matrix_display.WIDTH and 0 <= row < self.matrix_display.HEIGHT:
-            self.matrix_switch.press_led(column, row)
-
-    def _build_matrix(self, parent):
-        cell_size = 32
-        matrix_body = self._tk.Frame(parent, bg="#000000")
-        matrix_body.pack()
-        vertical_frame = self._tk.Frame(matrix_body, bg="#000000")
-        vertical_frame.grid(row=0, column=0)
-        self._vertical_switch_canvas = self._tk.Canvas(
-            vertical_frame,
-            width=cell_size + 24,
-            height=self.matrix_switch.HEIGHT * cell_size,
-            background="#000000",
-            highlightthickness=0,
-        )
-        self._vertical_switch_canvas.pack()
-        for row in range(self.matrix_switch.HEIGHT - 1, -1, -1):
-            display_row = self.matrix_switch.HEIGHT - 1 - row
-            switch_number = display_row + 1
-            switch = self._vertical_switch_canvas.create_rectangle(
-                2,
-                display_row * cell_size + 2,
-                cell_size - 2,
-                (display_row + 1) * cell_size - 2,
-                fill="#ffffff",
-                outline="#101010",
-            )
-            self._vertical_switch_canvas.create_text(
-                cell_size + 8,
-                display_row * cell_size + (cell_size / 2),
-                text=str(switch_number),
-                anchor="w",
-                fill="#dfe6eb",
-                font=("TkDefaultFont", 9, "bold"),
-            )
-            self._vertical_switches.append((row, switch))
-            self._vertical_switch_canvas.tag_bind(
-                switch,
-                "<Button-1>",
-                lambda event, value=row: self.matrix_switch.select_vertical(value),
-            )
-
-        self._matrix_canvas = self._tk.Canvas(
-            matrix_body,
-            width=self.matrix_display.WIDTH * cell_size + 6,
-            height=self.matrix_display.HEIGHT * cell_size + 6,
-            background="#202020",
-            highlightthickness=0,
-        )
-        self._matrix_canvas.grid(row=0, column=1)
-        self._matrix_leds = [
-            [
-                self._matrix_canvas.create_oval(
-                    column * cell_size + 3,
-                    row * cell_size + 3,
-                    column * cell_size + cell_size - 3,
-                    row * cell_size + cell_size - 3,
-                    fill="#602020",
-                    outline="#101010",
-                )
-                for column in range(self.matrix_display.WIDTH)
-            ]
-            for row in range(self.matrix_display.HEIGHT)
-        ]
-        # Clicking an LED toggles that hit: the same key as holding the row's channel button
-        # and pressing the column's position button.
-        self._matrix_canvas.bind(
-            "<Button-1>",
-            lambda event: self._click_matrix_led(event, cell_size),
-        )
-
-        horizontal_frame = self._tk.Frame(matrix_body, bg="#000000")
-        horizontal_frame.grid(row=1, column=1)
-        self._horizontal_switch_canvas = self._tk.Canvas(
-            horizontal_frame,
-            width=self.matrix_switch.WIDTH * cell_size + 8,
-            height=cell_size + 28,
-            background="#202020",
-            highlightthickness=0,
-        )
-        self._horizontal_switch_canvas.pack()
-        for column in range(self.matrix_switch.WIDTH):
-            switch = self._horizontal_switch_canvas.create_rectangle(
-                column * cell_size + 2,
-                2,
-                (column + 1) * cell_size - 2,
-                cell_size - 2,
-                fill="#0000ff" if column % 4 == 0 else "#ffffff",
-                outline="#101010",
-            )
-            self._horizontal_switch_canvas.create_text(
-                column * cell_size + (cell_size / 2),
-                cell_size + 12,
-                text=str(column + 1),
-                anchor="n",
-                fill="#dfe6eb",
-                font=("TkDefaultFont", 8, "bold"),
-            )
-            self._horizontal_switches.append(switch)
-            self._horizontal_switch_canvas.tag_bind(
-                switch,
-                "<Button-1>",
-                lambda event, value=column: self.matrix_switch.press_horizontal(value),
-            )
+    def _tap_key(self, event):
+        digits = ("1", "2", "3", "4", "5", "6", "7", "8")
+        if event.char in digits:
+            self.tap_inputs.tap(int(event.char))
+        elif event.keysym.startswith("KP_") and event.keysym[3:] in digits:
+            self.tap_inputs.tap(int(event.keysym[3:]))      # numeric pad with Num Lock off
 
     def _build_midi_monitor(self, parent):
         tk = self._tk
-        text = tk.Text(parent, height=7, width=100, bg="#101010", fg="#40ff80",
+        text = tk.Text(parent, height=6, width=100, bg="#101010", fg="#40ff80",
                        insertbackground="#40ff80", font=("Consolas", 9), relief="flat",
                        state="disabled")
         scroll = tk.Scrollbar(parent, command=text.yview)
         text.configure(yscrollcommand=scroll.set)
         text.grid(row=0, column=0, sticky="ew")
         scroll.grid(row=0, column=1, sticky="ns")
-        side = tk.Frame(parent, bg="#000000")
+        side = tk.Frame(parent, bg=BG)
         side.grid(row=0, column=2, sticky="n", padx=(8, 0))
-        self._midi_count = tk.Label(side, text="clock: 0", bg="#000000", fg="#ffffff",
+        self._midi_count = tk.Label(side, text="clock: 0", bg=BG, fg="#ffffff",
                                     font=("Consolas", 9))
         self._midi_count.pack(anchor="w")
         tk.Button(side, text="Clear", width=8, command=self._clear_midi).pack(anchor="w", pady=(6, 0))
-        tk.Label(side, text="MIDI on: ENTER 0\nMIDI off: ENTER 1", bg="#000000", fg="#808080",
+        tk.Label(side, text="MIDI on: ENTER 0\nMIDI off: ENTER 1", bg=BG, fg="#808080",
                  justify="left", font=("Consolas", 8)).pack(anchor="w", pady=(6, 0))
         self._midi_text = text
 
@@ -482,6 +503,12 @@ class SDS6ControlPanel:
             text.configure(state="disabled")
         self._midi_count.configure(text=f"clock: {self.midi_monitor.clocks}")
 
+    # ------------------------------------------------------------ refresh
+    @staticmethod
+    def _darker(colour):
+        r, g, b = (int(colour[i:i + 2], 16) for i in (1, 3, 5))
+        return "#%02x%02x%02x" % (r * 3 // 5, g * 3 // 5, b * 3 // 5)
+
     def _refresh(self):
         if self._root is None:
             return
@@ -493,75 +520,59 @@ class SDS6ControlPanel:
             key_matrix = self.keypad.key_matrix
         for row, key_row in enumerate(key_matrix):
             for bit, key in enumerate(key_row):
-                if key in self._buttons:
+                if key in self._keypad_faces:
+                    face, colour = self._keypad_faces[key]
                     pressed = bool(keypad_matrix[row] & (1 << bit))
-                    self._buttons[key].configure(
-                        relief=self._tk.SUNKEN if pressed else self._tk.RAISED
-                    )
+                    self._set(face, self._darker(colour) if pressed else colour)
 
         with self.seven_segment._lock:
             digits = list(self.seven_segment.digits)
             green_led = self.seven_segment.green_led
         for digit, value in enumerate(digits):
             for bit, name in enumerate(self.seven_segment.SEGMENT_NAMES):
-                colour = "#ff3030" if value & (1 << bit) else "#3a1010"
-                self._canvas.itemconfigure(self._segments[digit][name], fill=colour)
-        self._green_led_canvas.itemconfigure(
-            self._green_led,
-            fill="#30d050" if green_led else "#406040",
-        )
+                self._set(self._segments[digit][name], SEG_ON if value & (1 << bit) else SEG_OFF)
+        self._set(self._green_led, "#3cff6a" if green_led else "#1e4a28")
 
         with self.matrix_display._lock:
             columns = list(self.matrix_display.columns)
             dim = list(self.matrix_display.dim)
         for row in range(self.matrix_display.HEIGHT):
-            bit = self.matrix_display.HEIGHT - 1 - row
+            mask = 1 << (self.matrix_display.HEIGHT - 1 - row)
             for column in range(self.matrix_display.WIDTH):
-                mask = 1 << bit
-                if not columns[column] & mask:
-                    colour = "#602020"                 # off
-                elif dim[column] & mask:
-                    colour = "#a03030"                 # low-duty flash (loop line)
-                else:
-                    colour = "#ff3030"                 # hit / scan line
-                self._matrix_canvas.itemconfigure(
-                    self._matrix_leds[row][column], fill=colour
-                )
+                halo, core, hot = self._matrix_leds[row][column]
+                lit = bool(columns[column] & mask)
+                bright = lit and not dim[column] & mask        # dim = low-duty flash (loop line)
+                self._show(core, lit)
+                self._show(halo, bright)
+                self._show(hot, bright)
+                if lit:
+                    self._set(core, LED_CORE if bright else LED_DIM_CORE)
 
         with self.matrix_switch._lock:
             horizontal = list(self.matrix_switch.horizontal)
             selected_vertical = self.matrix_switch.selected_vertical
-        for column, switch in enumerate(self._horizontal_switches):
-            self._horizontal_switch_canvas.itemconfigure(
-                switch,
-                fill=("#d06030" if horizontal[column]
-                      else "#0000ff" if column % 4 == 0 else "#ffffff"),
-            )
-        for row, switch in self._vertical_switches:
-            self._vertical_switch_canvas.itemconfigure(
-                switch,
-                fill="#d06030" if row == selected_vertical else "#ffffff",
-            )
+        for column, face in enumerate(self._step_keys):
+            self._set(face, PRESSED if horizontal[column] else self._step_colour(column))
+        for row, face in self._channel_keys:
+            self._set(face, PRESSED if row == selected_vertical else KEY_COLOURS["white"])
 
         with self.keyboard._lock:
             keyboard_switches = list(self.keyboard.switches)
             red_leds = list(self.keyboard.red_leds)
             green_leds = list(self.keyboard.green_leds)
-        for index, button in enumerate(self._keyboard_buttons):
-            button.configure(
-                relief=self._tk.SUNKEN if keyboard_switches[index] else self._tk.RAISED
-            )
-            canvas, led_items = self._keyboard_leds[index]
-            for led_index, led in enumerate(led_items):
-                canvas.itemconfigure(
-                    led,
-                    fill=(
-                        "#d0c020" if index == 19
-                        else "#ff3030" if led_index == 0 and red_leds[index]
-                        else "#602020" if led_index == 0
-                        else "#30d050" if green_leds[index]
-                        else "#406040"
-                    ),
-                )
+        for index, (face, colour) in enumerate(self._keyboard_faces):
+            self._set(face, self._darker(colour) if keyboard_switches[index] else colour)
+            leds = self._keyboard_leds[index]
+            if index == 19:
+                self._set(leds[0], "#ffd23c")                  # ABORT: always lit
+            elif index == 9:
+                self._set(leds[0], "#4cff6e" if green_leds[index] else "#1e4a28")
+            else:
+                self._set(leds[0], "#ff3a3a" if red_leds[index] else "#4a1616")
+                self._set(leds[1], "#4cff6e" if green_leds[index] else "#1e4a28")
+
+        if self._tap_buttons:
+            for button, held in zip(self._tap_buttons, self.tap_inputs.held):
+                button.configure(relief=self._tk.SUNKEN if held else self._tk.RAISED)
 
         self._root.after(50, self._refresh)

@@ -45,11 +45,19 @@ python demo/make_demo.py other.syx    # or another name (the .bin goes next to i
 2. Make sure the sequencer is stopped.
 3. In a second terminal: `python dap_client.py loadsyx demo/sds6_demo.syx`
 4. The display asks for **0**, then **1**, then **2**. Answer with the **PATTERN**, **SEQ** and **SONG**
-   keys (as for a cartridge load), not the number keys. You have 60 s (`--wait` changes this).
+   keys (as for a cartridge load), not the keypad. You have 60 s (`--wait` changes this).
+   On the panel: PATTERN is 3rd in the bottom row (under CLEAR), SEQ is 4th in the top row,
+   SONG is 4th in the bottom row (under SEQ).
 5. The client sends the dump when the SDS6 replies "ready". The transfer takes about 5 s.
 6. The display shows **AC** (loaded) or **EF** (failed). Press **RESET**.
 
-Then play Song 01, or any of the patterns or sequences, from the panel as usual.
+## Play it
+
+As in the manual (chapter 16): **PLAY**, **SONG**, **0** **1** on the keypad, **START**. **STOP** stops it.
+For one sequence or pattern use **SEQ** or **PATTERN** instead of SONG, with its number (01-05).
+
+The blue step keys (1, 5, 9 ... 29) fall on the hi-hat hits of the grooves. Kick and snare
+land on steps 1, 9, 17 and 25, as in the manual's first pattern example.
 
 ## Load into a real SDS6
 

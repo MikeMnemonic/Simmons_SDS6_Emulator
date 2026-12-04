@@ -5,6 +5,7 @@
 SDS6MON tests need the monitor image; set SDS6MON_BIN or keep the default SVN build path.
 """
 import os
+import re
 import sys
 import unittest
 
@@ -103,6 +104,80 @@ class FactoryFirmware(unittest.TestCase):
         self.assertTrue(abs(self.m.bus.ram[0x10] - 0x60) <= 1, hex(self.m.bus.ram[0x10]))
 
 
+E44, F44 = os.path.join(ROOT, 'E44.bin'), os.path.join(ROOT, 'F44.bin')
+
+
+@unittest.skipUnless(os.path.exists(E44), 'E44/F44 ROMs not found')
+class PreMidiFirmware(unittest.TestCase):
+    """E44/F44: the tap inputs (row $FE of key columns $20-$27, PC keys 1-8 on the panel)."""
+
+    def setUp(self):
+        from peripherals.tap_inputs import TapInputs
+        self.m = SDS6Machine()
+        self.m.load_rom(E44, 0xE000)
+        self.m.load_rom(F44, 0xF000)
+        self.m.bus.ram[0x200:0x204] = bytes([0xA5, 0x00, 0x58, 0x04])
+        self.m.reset()
+        self.m.run_cycles(1500 * MS)
+        self.taps = TapInputs(self.m.panel)
+        self.strobes = []                                          # (S/H line, DAC at the strobe)
+        write_sh = self.m.panel.write_sh
+        self.m.panel.write_sh = lambda line, dac: (self.strobes.append((line, dac)), write_sh(line, dac))
+
+    def test_tap_stopped_plays_voice(self):
+        self.taps.tap(4)
+        self.m.run_cycles(300 * MS)
+        # SH_ClearAllThenSet: DAC 0 into S/H 0-7, DAC $B0 into voice 4 (S/H 3), then S/H 8 and 9
+        self.assertEqual(self.strobes[:11], [(i, 0) for i in range(8)] + [(3, 0xB0), (8, 0xB0), (9, 0xB0)])
+        self.assertFalse(any(self.m.bus.ram[0x40:0x60]))           # nothing recorded
+        self.assertEqual(self.m.bus.ram[0x06], 0)                  # still stopped
+
+    def test_tap_running_records_voice(self):
+        self.m.panel.press(*keymap.matrix_key(0, 8))               # edit at switch-on: runs
+        self.m.run_cycles(400 * MS)
+        before = bytes(self.m.bus.ram[0x40:0x60])
+        self.taps.tap(2)                                           # voice 2 = bit 6
+        self.m.run_cycles(300 * MS)
+        after = self.m.bus.ram[0x40:0x60]
+        changed = [(i, before[i] ^ after[i]) for i in range(32) if before[i] != after[i]]
+        self.assertEqual(len(changed), 1, changed)
+        self.assertEqual(changed[0][1], 0x40)
+        self.assertIn((1, 0xB0), self.strobes)                     # and it was played
+
+    def test_voice_hits(self):
+        """--voices: a tap sounds only its voice; pattern hits sound their voices every pass."""
+        hits = []
+        self.m.panel.on_voice = lambda line, level: level and line < 8 and hits.append((line, level))
+        self.taps.tap(4)
+        self.m.run_cycles(300 * MS)
+        self.assertEqual(hits, [(3, 0xB0)])                         # not S/H 7 (DAC set 110 us late)
+        hits.clear()
+        self.m.panel.press(*keymap.matrix_key(0, 1))               # bass on step 1 (sequencer runs)
+        self.m.run_cycles(300 * MS)
+        self.m.panel.press(*keymap.matrix_key(8, 2))               # snare on step 9
+        self.m.run_cycles(6000 * MS)                               # > one 32-step pass
+        self.assertEqual({line for line, _ in hits}, {0, 1})
+        self.assertTrue(all(level == 0x50 for _, level in hits))   # default hit level
+
+
+class VoiceHitsE52(unittest.TestCase):
+    def test_voice_hits(self):
+        m = SDS6Machine()
+        m.load_rom(E52, 0xE000)
+        m.load_rom(F54, 0xF000)
+        m.bus.ram[0x200:0x204] = bytes([0xA5, 0x00, 0x58, 0x04])
+        m.reset()
+        m.run_cycles(1500 * MS)
+        hits = []
+        m.panel.on_voice = lambda line, level: level and line < 8 and hits.append(line)
+        m.panel.press(*keymap.matrix_key(0, 1))
+        m.run_cycles(300 * MS)
+        m.panel.press(*keymap.matrix_key(8, 2))
+        m.run_cycles(6000 * MS)
+        self.assertEqual(set(hits), {0, 1})
+        self.assertGreaterEqual(hits.count(1), 1)
+
+
 E52_MIDI, F54_MIDI = os.path.join(ROOT, 'E52_midi.bin'), os.path.join(ROOT, 'F54_midi.bin')
 
 
@@ -199,6 +274,23 @@ class MidiCartridgeBoard(unittest.TestCase):
         self.assertEqual(out, bytearray())
 
 
+# SDS6MON matrix numbers: 3 x 5 font in rows 2-6, 4 columns per character (tests.s MatFont)
+MAT_FONT = {(0x7C, 0x44, 0x7C): '0', (0x24, 0x7C, 0x04): '1', (0x5C, 0x54, 0x74): '2',
+            (0x44, 0x54, 0x7C): '3', (0x70, 0x10, 0x7C): '4', (0x74, 0x54, 0x5C): '5',
+            (0x7C, 0x54, 0x5C): '6', (0x40, 0x40, 0x7C): '7', (0x7C, 0x54, 0x7C): '8',
+            (0x74, 0x54, 0x7C): '9', (0x3C, 0x50, 0x3C): 'A', (0x7C, 0x54, 0x28): 'B',
+            (0x38, 0x44, 0x44): 'C', (0x7C, 0x44, 0x38): 'D', (0x7C, 0x54, 0x44): 'E',
+            (0x7C, 0x50, 0x40): 'F', (0, 0, 0): ' ', (0x10, 0x10, 0x10): '-'}
+
+
+def matrix_text(m):
+    """The 8 characters drawn on the matrix ('?' = not a font character). Bit 0 (the
+    prompt marker in column 1) and bit 7 are outside the font."""
+    cols = [c & 0x7E for c in m.panel.matrix_columns()]
+    return ''.join(MAT_FONT.get(tuple(cols[i:i + 3]), '?') if not cols[i + 3] else '?'
+                   for i in range(0, 32, 4))
+
+
 @unittest.skipUnless(os.path.exists(SDS6MON), 'SDS6MON image not found')
 class TestMonitor(unittest.TestCase):
     @classmethod
@@ -257,6 +349,24 @@ class TestMonitor(unittest.TestCase):
         self.assertIn('Chip select: OK', out)
         self.assertEqual(self.m.panel.led_register(5), 0x67)       # "P"
         self.assertEqual(sds6_to_panel(0x67), 0b1110011)           # segments a b e f g
+        self.assertEqual(matrix_text(self.m), '00000000')          # 0 errors in blocks 0-3
+
+    def test_5_timing_on_matrix(self):
+        out = self.type('N10', 1500)
+        irq = re.search(r'IRQ: (\d+) per second', out).group(1)
+        self.assertEqual(matrix_text(self.m), irq.rjust(4) + ' 100')
+
+    def test_6_checksums_on_matrix(self):
+        out = self.type('N11', 1500)
+        sums = re.findall(r'U2[01] \$\w{4}-\$\w{4}: \$([0-9A-F]{4})', out)
+        self.assertEqual(len(sums), 2)
+        self.assertEqual(matrix_text(self.m), sums[0] + sums[1])
+
+    def test_7_next_test_clears_matrix(self):
+        self.type('N11', 1500)
+        self.type('N06', 300)                                      # ADC: digits only
+        self.type('\x1b', 300)
+        self.assertEqual(matrix_text(self.m), ' ' * 8)
 
 
 class FaultBus(SDS6Bus):
@@ -383,6 +493,7 @@ class MonitorPowerUp(unittest.TestCase):
         self.boot(ram=self.retention_pattern(damage=3))
         self.assertIn('RAM retention: FAIL, 3 bytes changed', self.text())
         self.assertTrue(self.out.endswith(b'> '))
+        self.assertEqual(matrix_text(self.m), '   3    ')
 
     def test_fault_main_ram(self):
         self.boot(faults={0x0A37: (0xF7, 0x00)})                       # bit 3 stuck at 0

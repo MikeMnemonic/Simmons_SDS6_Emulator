@@ -12,6 +12,7 @@ from peripherals import (
     MatrixSwitch,
     NumericKeypad,
     SDS6ControlPanel,
+    TapInputs,
 )
 from debuginfo import DebugInfo
 from peripherals.midi_monitor import MidiMonitor
@@ -46,9 +47,11 @@ class SDS6DebugServer:
         self.matrix_switch = MatrixSwitch(panel)
         self.keypad = NumericKeypad(panel)
         self.keyboard = KeyboardPeripheral(panel)
+        self.taps = TapInputs(panel)
         self.uart = self.machine.acia
         self.control_panel = SDS6ControlPanel(
             self.keypad, self.seven_segment, self.display, self.matrix_switch, self.keyboard)
+        self.control_panel.tap_inputs = self.taps
         self.control_panel.on_potentiometer = self._set_tempo_pot
         self.control_panel.midi_monitor = self.midi
 

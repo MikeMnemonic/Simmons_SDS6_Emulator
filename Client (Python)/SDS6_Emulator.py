@@ -19,6 +19,9 @@ Options:
                  firmware (it then steps on every timer tick, i.e. 4x fast without a sync source)
   --midi-out [DEVICE]  play the MIDI output on a Windows MIDI device (default: Microsoft GS
                  Wavetable Synth, a General MIDI player: channel 10 = GM drum kit)
+  --voices [synth|midi|DEVICE]  sound for every voice hit (sample/hold 0-7), any firmware, also
+                 E44/F44 (no MIDI): built-in low-latency drum sounds (default), or GM drums on a
+                 MIDI device ('midi' = the --midi-out / first device; the GS synth is slow)
   --midi         also print the MIDI output on the console (the panel always shows it)
   --ram FILE     battery-backed RAM file, loaded at start and saved on exit
                  (default sds6_ram.bin; --ram "" for none)
@@ -103,16 +106,47 @@ def start_midi_monitor(server):
     server.midi.listeners.append(lambda text: print('MIDI', text, flush=True))
 
 
-def start_midi_out(server, device):
+def open_midi_device(device):
     from peripherals.midi_out import MidiOut, list_devices
     try:
         out = MidiOut(device or None)
     except OSError as e:
         print(f"MIDI out not available: {e}", file=sys.stderr)
-        return
-    print(f"MIDI out -> {out.name}   (devices: {', '.join(list_devices())})")
-    server.midi.message_listeners.append(out.send)
+        return None
+    print(f"MIDI device {out.name}   (devices: {', '.join(list_devices())})")
     atexit.register(out.close)
+    return out
+
+
+def start_midi_out(server, out):
+    """The 6850 MIDI OUT -> the MIDI device."""
+    server.midi.message_listeners.append(out.send)
+
+
+def start_voices(server, out):
+    """Every voice hit (S/H 0-7) -> a GM drum note on the MIDI device: sound for any firmware,
+    including E44/F44, which has no MIDI. Also listed in the panel's MIDI OUT strip."""
+    from peripherals.voice_out import VoiceOut
+    voices = VoiceOut(out)
+    voices.listeners.append(lambda n, vel: server.midi.log(f'Voice {n}            vel {vel:3d}'))
+    server.machine.panel.on_voice = voices
+
+
+def start_drum_synth(server):
+    """Every voice hit (S/H 0-7) -> the built-in low-latency drum sounds (waveOut)."""
+    from peripherals.drum_synth import DrumSynth
+    try:
+        synth = DrumSynth()
+    except OSError as e:
+        print(f"Drum sounds not available: {e}", file=sys.stderr)
+        return
+
+    def hit(line, level):
+        synth(line, level)
+        if line < 8 and level:
+            server.midi.log(f'Voice {line + 1}            level ${level:02X}')
+    server.machine.panel.on_voice = hit
+    atexit.register(synth.close)
 
 
 def main():
@@ -128,6 +162,11 @@ def main():
     parser.add_argument("--midi-out", nargs="?", const="", metavar="DEVICE",
                         help="play the MIDI output on a Windows MIDI device (default: the first one, "
                              "Microsoft GS Wavetable Synth); DEVICE = index or part of the name")
+    parser.add_argument("--voices", nargs="?", const="synth", metavar="synth|midi|DEVICE",
+                        help="sound for every voice hit (sample/hold 0-7), for any firmware, e.g. "
+                             "E44/F44 (no MIDI): built-in low-latency drum sounds (default), or 'midi' "
+                             "/ a MIDI device name or index = GM drums on that device (slow: the "
+                             "Microsoft GS synth adds a long delay; the --midi-out device if given)")
     parser.add_argument("--no-midi-out", action="store_true",
                         help="exe: do not play the MIDI output (it is on by default in the exe)")
     parser.add_argument("--board", choices=["rev2", "rev1"], default="rev2",
@@ -183,8 +222,17 @@ def main():
         server.control_panel.midi_monitor = None   # monitor text, not MIDI
     elif args.midi:
         start_midi_monitor(server)
-    if args.midi_out is not None and not args.terminal:
-        start_midi_out(server, args.midi_out)
+    midi_out = args.midi_out is not None and not args.terminal
+    voices_midi = args.voices is not None and args.voices != 'synth'
+    if midi_out or voices_midi:
+        device = open_midi_device(args.midi_out if midi_out else
+                                  ('' if args.voices == 'midi' else args.voices))
+        if device and midi_out:
+            start_midi_out(server, device)
+        if device and voices_midi:
+            start_voices(server, device)
+    if args.voices == 'synth':
+        start_drum_synth(server)
 
     if args.image or args.rom1:
         machine.reset()

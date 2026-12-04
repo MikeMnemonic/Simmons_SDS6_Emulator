@@ -50,6 +50,11 @@ FUNCTION_KEYS = {
 }
 
 
+# Tap inputs (E44/F44 only): row $FE of key columns $20-$27, tap n = voice n. The firmware
+# MainLoop FB25 plays the voice (and records it while running); the physical keys are unknown.
+TAP = {n: (0x20 + n - 1, 0xFE, 'fw E44/F44') for n in range(1, 9)}
+
+
 def matrix_key(column, channel):
     """Matrix step button: column 0-31, channel 1-8 (1 = top row = bit 7)."""
     return column, 0xFF ^ (0x80 >> (channel - 1))

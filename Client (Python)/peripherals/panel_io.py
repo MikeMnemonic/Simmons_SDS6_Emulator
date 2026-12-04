@@ -21,6 +21,10 @@ DIM_RECENT_CYCLES = 25_000       # ... while it has flashed within the last 25 m
 DIM_STEADY_CYCLES = 750_000      # ... and has kept flashing in place for 0.75 s (loop line); the
                                  #     scan cursor moves on every step (<= ~250 ms at the slowest tempo)
 FLASH_GAP_CYCLES = 40_000        # an off span longer than this ends a run of flashes
+SH_WINDOW_CYCLES = 50            # a S/H samples DAC writes up to 50 us after its strobe. The
+                                 # step loop writes the level ~10 us after the strobe; the
+                                 # E44/F44 tap routine sets the DAC ~110 us after strobing S/H 7
+                                 # (S/H 7 must stay 0) and strobes the voice after the DAC write
 
 
 class PanelIO:
@@ -47,7 +51,11 @@ class PanelIO:
         self.sh_selected = None                 # S/H line being written
         self.sh_levels = [0] * 16               # held DAC level per S/H line
         self.sh_hits = [0] * 16                 # number of non-zero samples per line
-        self.on_sh = None                       # callback(line, level)
+        self.on_sh = None                       # callback(line, level) on every sampled DAC write
+        self.on_voice = None                    # callback(line, level) once per strobe, when its
+                                                # sampling window ends (the level the line holds)
+        self._sh_at = 0                         # cycle of the last S/H strobe
+        self._sh_open = False                   # still inside its sampling window
 
     # -------------------------------------------------------------- display / scan writes
     def write_display(self, offset, value):
@@ -173,19 +181,34 @@ class PanelIO:
 
     # -------------------------------------------------------------- sample / holds
     def write_sh(self, line, dac):
+        self._finish_sh()
         self.sh_selected = line
         self.sh_levels[line] = dac
+        self._sh_at = self.clock()
+        self._sh_open = True
 
     def dac_written(self, value):
-        """DAC write while a S/H line is selected: that line samples the new level."""
+        """DAC write shortly after a S/H strobe: that line samples the new level. A write more
+        than SH_WINDOW_CYCLES after the strobe is not sampled (the line holds its level)."""
         line = self.sh_selected
         if line is None:
+            return
+        if self._sh_open and self.clock() - self._sh_at > SH_WINDOW_CYCLES:
+            self._finish_sh()
+        if not self._sh_open:
             return
         self.sh_levels[line] = value
         if value:
             self.sh_hits[line] += 1
         if self.on_sh:
             self.on_sh(line, value)
+
+    def _finish_sh(self):
+        """The sampling window of the selected line is over: report its level (on_voice)."""
+        if self._sh_open:
+            self._sh_open = False
+            if self.on_voice:
+                self.on_voice(self.sh_selected, self.sh_levels[self.sh_selected])
 
     # -------------------------------------------------------------- inputs from the GUI
     def press(self, column, rows, hold_cycles=HOLD_CYCLES):

@@ -26,6 +26,10 @@ class MidiMonitor:
         for listener in self.listeners:
             listener(text)
 
+    def log(self, text):
+        """Add a line that is not a 6850 byte (e.g. a voice hit, --voices)."""
+        self._emit(text)
+
     def take(self):
         """Remove and return the messages decoded since the last call (thread safe)."""
         with self._lock:

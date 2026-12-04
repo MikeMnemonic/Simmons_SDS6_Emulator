@@ -8,8 +8,17 @@ in real time (1 MHz NMOS 6502, py65).
 
 ```
 .venv\Scripts\python SDS6_Emulator.py E52.bin F54.bin                 factory firmware
+.venv\Scripts\python SDS6_Emulator.py E44.bin F44.bin --voices        pre-MIDI factory firmware, with sound
 .venv\Scripts\python SDS6_Emulator.py --image <SDS6MON.bin> --terminal  test monitor (console = UART)
 ```
+
+**Tap inputs (E44/F44):** the TAP strip below the panel, or PC keys **1-8** (top row or numeric
+pad), presses tap 1-8 = voice 1-8 (key code: row `$FE` of key columns `$20-$27`). When the
+sequencer is stopped, the voice plays at once. While it runs (for example after entering a hit at switch-on,
+or in the pattern editor) the tap also toggles that voice in the current step. The physical inputs
+on a real unit are not identified. E52/F54 ignores the taps in its main loop; in the pattern editor
+its leftover call sends the key column as a MIDI byte. Annotated source:
+`Eprom/Reveng/E44_F44` (SVN).
 
 `E52_midi.bin` / `F54_midi.bin` are the MIDIEXT build of the master source
 (`Eprom/Reveng/E52_F44`, `tools/build.py` → `build/E52_mod.bin`, `F54_mod.bin`): a note-on per
@@ -29,6 +38,7 @@ With `--midi-out` the notes play on the Windows General MIDI synth (GM drums: 36
 | `--terminal` | console ⇄ 6850 UART: each key is sent as it is pressed (Enter = CR, Esc = `$1B` to stop an SDS6MON test), with local echo; with stdin redirected or off Windows, whole lines are sent with CR |
 | `--dip N[,N]` | DIP switches SW1 that are ON. The firmware treats **any** switch on as external sync (it then steps on every timer tick: 4x fast without a sync source) |
 | `--midi-out [DEVICE]` | play the MIDI output on a Windows MIDI device - default the built-in **Microsoft GS Wavetable Synth** (General MIDI, channel 10 = drum kit); DEVICE = index or part of the name |
+| `--voices [synth\|midi\|DEVICE]` | sound for every **voice hit** (sample/hold 0-7), for any firmware, including E44/F44, which has no MIDI. Default `synth`: the General MIDI Standard kit sounds (notes 36 38 37 50 47 43 42 46) read at start-up from the Windows GM sound bank `C:\Windows\System32\drivers\gm.dls` - the samples the GS synth plays, at its velocity curve (velocity = level / 2, amplitude = (velocity/127)²) - played on one winmm waveOut channel per voice, 8 velocity steps: low latency. The bank is read from the local Windows installation only, never copied into the project or the exe; without it, simple synthesised drums are used. `midi` or a device name / index: GM drums on channel 10 (36 38 37 50 47 43 42 46, velocity = level / 2) on that MIDI device, the `--midi-out` device if given; the Microsoft GS Wavetable Synth adds a long delay. The hits are listed in the MIDI OUT strip |
 | `--midi` | also print the MIDI output on the console (the panel's MIDI OUT strip always shows it) |
 | `--ram FILE` | battery-backed RAM, loaded at start and saved on exit (default `sds6_ram.bin`, `--ram ""` for none) |
 | `--fast` | run flat out (~1.2 MHz here) instead of real time |
@@ -93,9 +103,13 @@ long, E4 memory full, E5 too many dynamics (shown as "ES"), E6 empty sequence, E
 | `peripherals/sds6_bus.py` | address decode: RAM `$0000`, cartridge `$2000`, ACIA `$7000`, panel I/O `$8000`/`$C000`, VIA `$8080`, S/H `$8090`, DIP/sync `$9000`/`$D000`, EPROMs `$E000` (mirror `$A000`) |
 | `peripherals/via_6522.py` | 6522: DAC on port A, tempo comparator on PB7, Timer 1 / Timer 2 (step clock → NMI) |
 | `peripherals/uart_6850.py` | 6850 at 31250 baud with byte timing, overrun, optional loopback |
-| `peripherals/panel_io.py` | display latches (matrix `$8010`/`$8020`, LEDs/digits `$8030`), keyboard column scan (rows `$8008`/`$8004`/`$8000`), sample/hold outputs, DIP/sync |
+| `peripherals/panel_io.py` | display latches (matrix `$8010`/`$8020`, LEDs/digits `$8030`), keyboard column scan (rows `$8008`/`$8004`/`$8000`), sample/hold outputs (a line samples DAC writes up to 50 µs after its strobe - assumed, it fits both firmwares' trigger code), DIP/sync |
+| `peripherals/drum_synth.py` | `--voices`: S/H 0-7 hits → drum sounds on waveOut |
+| `peripherals/gm_dls.py` | reads the GM Standard drum kit from `gm.dls` (DLS level 1: regions, loops, EG1 decay) |
+| `peripherals/voice_out.py` | `--voices midi`: S/H 0-7 hits → GM drum notes |
 | `peripherals/keymap.py` | panel button → key code (column, row) |
-| `led_matrix.py`, `seven_segment.py`, `matrix_switch.py`, `keyboard.py`, `numeric_keypad.py` | views used by the Tk control panel |
+| `led_matrix.py`, `seven_segment.py`, `matrix_switch.py`, `keyboard.py`, `numeric_keypad.py`, `tap_inputs.py` | views used by the Tk control panel |
+| `peripherals/control_panel.py` | the Tk front panel, drawn on one canvas after a photo of the real unit: matrix glass with the printed grid and pattern numbers, bar markers, beat brackets, bracketed keys with LEDs, tempo knobs, keypad. Click a key to press it, click an LED to toggle that hit, drag a knob to turn it |
 
 The tempo pots (COARSE, with FINE ±16) drive the comparator input, so the firmware reads them
 through its own ADC routine.
@@ -154,8 +168,10 @@ upload ROMs (+ .dbg), break at MainLoop by address and by source line, inspect, 
 ```
 
 Factory firmware: boot, IRQ/NMI rates, PROG/PATTERN menus, matrix step button, tempo pot.
+E44/F44 (`PreMidiFirmware`): a tap while stopped plays the voice only; a tap while running records it.
 SDS6MON (if `SDS6MON_BIN` or the SVN build path exists): banner, display rows, switch test,
-cartridge test. Power-up RAM test (`MonitorPowerUp`, ~45 s): digits count pages 02-1F then
+cartridge test, the numbers drawn on the matrix by `N 07` / `N 10` / `N 11` (and cleared by the
+next test). Power-up RAM test (`MonitorPowerUp`, ~45 s): digits count pages 02-1F then
 `PA`, VIA left as `setup_via` set it, `N 12` retention pass / fail report, and stuck RAM bits
 in the main RAM, stack page and zero page (fail display, terminal report, halt). Panel keypad
 (`MonitorKeypad`, ~25 s): digits + ENTER run a test, ABORT clears the entry / stops a test (but

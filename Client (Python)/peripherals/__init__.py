@@ -8,6 +8,7 @@ from .seven_segment import DualSevenSegmentDisplay
 from .numeric_keypad import NumericKeypad
 from .matrix_switch import MatrixSwitch
 from .keyboard import KeyboardPeripheral
+from .tap_inputs import TapInputs
 from .control_panel import SDS6ControlPanel
 from . import keymap
 
@@ -21,6 +22,7 @@ __all__ = [
     "NumericKeypad",
     "MatrixSwitch",
     "KeyboardPeripheral",
+    "TapInputs",
     "SDS6ControlPanel",
     "keymap",
 ]
