@@ -493,6 +493,7 @@ class MonitorPowerUp(unittest.TestCase):
         self.boot(ram=self.retention_pattern(damage=3))
         self.assertIn('RAM retention: FAIL, 3 bytes changed', self.text())
         self.assertTrue(self.out.endswith(b'> '))
+        self.m.run_cycles(30 * MS)                  # the IRQ copies the display out (6.4 ms)
         self.assertEqual(matrix_text(self.m), '   3    ')
 
     def test_fault_main_ram(self):
@@ -591,7 +592,7 @@ class MonitorKeypad(unittest.TestCase):
 
     def test_5_decimal_test_numbers(self):
         self.assertIn('No such test', self.term('N1A', 300))       # hex digit: not a number
-        self.assertIn('No such test', self.term('N31', 300))       # past the last test (30)
+        self.assertIn('No such test', self.term('N25', 300))       # past the last test (24)
         self.assertIn('Measuring IRQ and NMI', self.term('N10', 1500))
         self.assertIn('Retention pattern written', self.term('N12', 300))
 
