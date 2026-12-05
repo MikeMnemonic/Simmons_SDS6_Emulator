@@ -20,6 +20,26 @@ on a real unit are not identified. E52/F54 ignores the taps in its main loop; in
 its leftover call sends the key column as a MIDI byte. Annotated source:
 `Eprom/Reveng/E44_F44` (SVN).
 
+**TAPQ build (E44/F44 tap option):** `tools/build.py` in `Eprom/Reveng/E44_F44` also builds
+`build/E44_tapq.bin` / `F44_tapq.bin` (ca65 define `TAPQ`). It changes how a tap is recorded
+while the sequencer runs:
+
+- **Nearest step.** A tap in the second half of a step goes into the next step.
+- **Set, not toggle.** A second tap never removes the hit; erase with the step buttons.
+- **Heard once.** A hit moved into the next step is not triggered again when that step starts.
+- **External sync:** the tap goes into the current step, as before.
+- **No stray channel 8.** In the factory E44/F44, an NMI that lands while a running tap is clearing the S/H lines leaves the DAC at `$FF`. Channel 8, and sometimes others, then fires at full level; the pattern itself is stored correctly. This happens on about 4–5% of running taps, and TAPQ fixes it.
+
+Taps while stopped, or during PLAY, behave as in the factory ROM. Details: `E44_F44/tap_entry.md`
+(SVN). To run it:
+
+```
+.venv\Scripts\python SDS6_Emulator.py <SVN>\Eprom\Reveng\E44_F44\build\E44_tapq.bin <SVN>\Eprom\Reveng\E44_F44\build\F44_tapq.bin --voices --dbg <SVN>\Eprom\Reveng\E44_F44\build\SDS6_E44F44_tapq.dbg
+```
+
+Next to the exe, copy the pair as `E44_tapq.bin` + `F44_tapq.bin`: the firmware chooser lists it as a set
+of its own.
+
 `E52_midi.bin` / `F54_midi.bin` are the MIDIEXT build of the master source
 (`Eprom/Reveng/E52_F44`, `tools/build.py` → `build/E52_mod.bin`, `F54_mod.bin`): a note-on per
 drum hit (channel 10; note map chosen on the MIDI mode screen: ENTER 0 = SDS9 36 37 38 39 40 41 42 46, ENTER 2 = General MIDI 36 38 37 50 47 43 42 46) and SysEx dump/load. The MIDI OUT strip at the bottom of the panel
@@ -32,10 +52,36 @@ shows the output; turn MIDI on at idle with **ENTER** then **0** (`1` turns it o
 With `--midi-out` the notes play on the Windows General MIDI synth (GM drums: 36 bass drum,
 38 snare, 48/45/43 toms, 37 side stick, 39 hand clap, 42 closed hi-hat).
 
+**AUTO build (one MIDI ROM for every unit):** `tools/build.py` in `Eprom/Reveng/E52_F54` also
+builds `build/E52_auto.bin` / `F54_auto.bin` (ca65 defines `MIDIEXT` + `ACIA_AUTO`). It is the
+MIDIEXT build, but it finds the 6850 itself at power-up and on every ABORT:
+
+- **Where it looks:** the cartridge slot (`$2000`) first, then the Rev2 MIDI expansion
+  (`$7000`). A MIDI cartridge board therefore wins when both are fitted.
+- **No 6850:** MIDI output is dropped, and the unit runs as normal. The factory E52/F54 and MOD
+  ROMs hang on a Rev1 board or a non-MIDI expansion.
+- **Memory pack:** if the probe finds a memory pack, it puts the byte it wrote back. On Rev1,
+  `$7000` mirrors cartridge `$3000`, and the pack's data is not changed.
+
+Tested in this emulator on every combination of `--board rev1|rev2`, `--slot pack|midi|empty` and
+`--no-midi-expansion`: it always runs, and it plays MIDI notes whenever a 6850 is fitted. The full
+matrix is in `E52_F54/COMPATIBILITY.md` (SVN). To run it, for example on a Rev1 board with a MIDI
+cartridge board:
+
+```
+.venv\Scripts\python SDS6_Emulator.py <SVN>\Eprom\Reveng\E52_F54\build\E52_auto.bin <SVN>\Eprom\Reveng\E52_F54\build\F54_auto.bin --board rev1 --slot midi --midi-out
+```
+
+Next to the exe, copy the pair as `E52_auto.bin` + `F54_auto.bin`: the firmware chooser lists it
+as a set of its own.
+
 | Option | Meaning |
 |---|---|
 | `--image FILE` | one 8 KB `$E000-$FFFF` image, or a 64 KB cc65 image |
 | `--terminal` | console ⇄ 6850 UART: each key is sent as it is pressed (Enter = CR, Esc = `$1B` to stop an SDS6MON test), with local echo; with stdin redirected or off Windows, whole lines are sent with CR |
+| `--board rev1\|rev2` | main board: `rev2` (MIDI, default) or `rev1` (`$4000-$7FFF` mirrors RAM + cartridge) |
+| `--slot pack\|midi\|empty` | cartridge slot: memory pack (default), MIDI cartridge board (6850 at `$2000`) or empty |
+| `--no-midi-expansion` | Rev2 without the MIDI expansion PCB's 6850 at `$7000` |
 | `--dip N[,N]` | DIP switches SW1 that are ON. The firmware treats **any** switch on as external sync (it then steps on every timer tick: 4x fast without a sync source) |
 | `--midi-out [DEVICE]` | play the MIDI output on a Windows MIDI device - default the built-in **Microsoft GS Wavetable Synth** (General MIDI, channel 10 = drum kit); DEVICE = index or part of the name |
 | `--voices [synth\|midi\|DEVICE]` | sound for every **voice hit** (sample/hold 0-7), for any firmware, including E44/F44, which has no MIDI. Default `synth`: the General MIDI Standard kit sounds (notes 36 38 37 50 47 43 42 46) read at start-up from the Windows GM sound bank `C:\Windows\System32\drivers\gm.dls` - the samples the GS synth plays, at its velocity curve (velocity = level / 2, amplitude = (velocity/127)²) - played on one winmm waveOut channel per voice, 8 velocity steps: low latency. The bank is read from the local Windows installation only, never copied into the project or the exe; without it, simple synthesised drums are used. `midi` or a device name / index: GM drums on channel 10 (36 38 37 50 47 43 42 46, velocity = level / 2) on that MIDI device, the `--midi-out` device if given; the Microsoft GS Wavetable Synth adds a long delay. The hits are listed in the MIDI OUT strip |
@@ -57,20 +103,25 @@ If memory ever shows as corrupt (E2, all LEDs flash on every key), use that key 
 .venv\Scripts\python build_exe.py --console   same, with a console window for log output
 ```
 
-The exe needs nothing installed. It contains Python, py65, websockets, Tk and the extended MIDI
-firmware (`E52_midi.bin` / `F54_midi.bin`, the `MIDIEXT` build of `E52_F44`: note-on per hit,
-SDS9 / General MIDI note maps, SysEx dump/load). Double-click it to run that firmware:
+The exe needs nothing installed. It contains Python, py65, websockets and Tk, but **no firmware**:
+put the EPROM images in the same folder as the exe and double-click it.
 
+- **Firmware next to the exe** (`rom_sets.py`): a 4 KB pair `E<nn><suffix>.bin` (U20, `$E000`) +
+  `F<nn><suffix>.bin` (U21, `$F000`), e.g. `E52_midi.bin` + `F54_midi.bin` (the `MIDIEXT` build of
+  `E52_F44`: note-on per hit, SDS9 / General MIDI note maps, SysEx dump/load), `E52.bin` + `F54.bin`
+  or `E44.bin` + `F44.bin`; or one 8 KB image of `$E000-$FFFF`. One set runs straight away. With
+  several, a dialog asks which one (the `_midi` set is preselected). With none, an error box says
+  what to put there. Files without a reset vector in `$E000-$FFFF` and `sds6_ram*.bin` are ignored.
 - MIDI output plays on the Microsoft GS Wavetable Synth (General MIDI) by default; `--no-midi-out`
   turns it off. Turn MIDI on in the firmware with ENTER at switch-on, then 0 (SDS9 notes) or 2
   (General MIDI notes).
 - The battery RAM is kept in `sds6_ram.bin` next to the exe.
-- Every command line option works as for `SDS6_Emulator.py`; ROM arguments or `--image` replace
-  the bundled firmware, and the DAP debugger listens on port 4711 as usual.
+- Every command line option works as for `SDS6_Emulator.py`; ROM arguments or `--image` skip the
+  search, and the DAP debugger listens on port 4711 as usual.
 
-PyInstaller is only needed to build it (`build_exe.py` installs it into the venv if missing).
-After rebuilding the firmware, copy `E52_F44/build/E52_mod.bin` / `F54_mod.bin` over
-`E52_midi.bin` / `F54_midi.bin` first.
+PyInstaller is only needed to build it (`build_exe.py` installs it into the venv if missing). The
+build checks that no `.bin` file ended up inside the exe. After rebuilding the firmware, copy
+`E52_F44/build/E52_mod.bin` / `F54_mod.bin` next to the exe as `E52_midi.bin` / `F54_midi.bin`.
 
 ## Playing the E52/F54 firmware
 

@@ -31,9 +31,10 @@ Options:
   --port N       DAP WebSocket port (default 4711)
   --host ADDR    DAP listen address (default 127.0.0.1; 0.0.0.0 for remote debugging)
 
-Single-file distribution (build_exe.py -> dist/SDS6_Emulator.exe): the exe contains the MIDIEXT
-ROMs (E52_midi.bin / F54_midi.bin) and runs them when no ROMs are given. It keeps the battery RAM
-in sds6_ram.bin next to the exe and plays MIDI on the GM synth unless --no-midi-out is given.
+Single-file distribution (build_exe.py -> dist/SDS6_Emulator.exe): the exe contains no firmware.
+When no ROMs are given it runs the set found next to it (a pair like E52_midi.bin + F54_midi.bin,
+or an 8 KB image) and asks which one when there are several (rom_sets.py). It keeps the battery
+RAM in sds6_ram.bin next to the exe and plays MIDI on the GM synth unless --no-midi-out is given.
 """
 import argparse
 import atexit
@@ -44,12 +45,6 @@ from threading import Thread
 from dap_server import SDS6DebugServer
 
 FROZEN = getattr(sys, 'frozen', False)               # running as the PyInstaller exe
-BUNDLED_ROMS = ('E52_midi.bin', 'F54_midi.bin')      # MIDIEXT build, packed into the exe
-
-
-def bundled(name):
-    """Path of a file packed into the exe (or next to this script when run from source)."""
-    return os.path.join(getattr(sys, '_MEIPASS', os.path.dirname(os.path.abspath(__file__))), name)
 
 
 def load_image(server, path):
@@ -188,7 +183,14 @@ def main():
                              "machines - no authentication, use on a trusted network only)")
     args = parser.parse_args()
     if FROZEN and not (args.image or args.rom1 or args.rom2):
-        args.rom1, args.rom2 = (bundled(n) for n in BUNDLED_ROMS)
+        from rom_sets import choose_rom_set              # the firmware next to the exe
+        chosen = choose_rom_set(os.path.dirname(sys.executable))
+        if not chosen:
+            sys.exit(1)
+        if len(chosen) == 1:
+            args.image = chosen[0]
+        else:
+            args.rom1, args.rom2 = chosen
     if FROZEN and args.midi_out is None and not args.no_midi_out:
         args.midi_out = ""                            # the exe plays on the GM synth by default
 
