@@ -15,8 +15,9 @@ Options:
   --board rev1|rev2  main board (default rev2; rev1: $4000-$7FFF mirrors RAM + cartridge)
   --slot pack|midi|empty  cartridge slot: memory pack (default), MIDI board (6850 at $2000), empty
   --no-midi-expansion  Rev2 without the MIDI expansion PCB's 6850 at $7000
-  --dip N[,N]    DIP switches SW1 that are ON. Any switch on = external sync mode in the
-                 firmware (it then steps on every timer tick, i.e. 4x fast without a sync source)
+  --dip N[,N]    DIP switches SW1 that are ON. The factory ROMs treat any switch on as external
+                 sync (they then step on every timer tick, i.e. 4x fast without a sync source);
+                 the rebuilt E52/F54 ROMs (FIX F10) test SYNC_Y_N only and ignore the switches
   --midi-out [DEVICE]  play the MIDI output on a Windows MIDI device (default: Microsoft GS
                  Wavetable Synth, a General MIDI player: channel 10 = GM drum kit)
   --voices [synth|midi|DEVICE]  sound for every voice hit (sample/hold 0-7), any firmware, also
@@ -25,6 +26,8 @@ Options:
   --midi         also print the MIDI output on the console (the panel always shows it)
   --ram FILE     battery-backed RAM file, loaded at start and saved on exit
                  (default sds6_ram.bin; --ram "" for none)
+  --irq-low US   how long the ~2.5 kHz IRQ oscillator holds /IRQ low per 400 us period
+                 (default 200 = 50 % duty; /IRQ is level sensitive)
   --fast         run flat out instead of real time (1 MHz)
   --paused       start paused (wait for a debugger 'continue')
   --dbg FILE     cc65 debug file for source line breakpoints (e.g. E52_F44/build/SDS6_E52F54_mod.dbg)
@@ -171,8 +174,12 @@ def main():
     parser.add_argument("--no-midi-expansion", action="store_true",
                         help="Rev2 without the MIDI expansion PCB's 6850 at $7000")
     parser.add_argument("--dip", default="", metavar="N[,N]",
-                        help="DIP switches SW1 that are ON, e.g. --dip 1 (note: the firmware treats any "
-                             "switch on as external sync)")
+                        help="DIP switches SW1 that are ON, e.g. --dip 1 (note: the factory firmware treats any "
+                             "switch on as external sync; the rebuilt E52/F54 ROMs ignore them)")
+    parser.add_argument("--irq-low", type=int, metavar="US",
+                        help="how long the ~2.5 kHz IRQ oscillator holds /IRQ low per 400 us period "
+                             "(default 200 = 50 %% duty). /IRQ is "
+                             "level sensitive: a handler that returns while it is low is entered again")
     parser.add_argument("--fast", action="store_true", help="run as fast as possible")
     parser.add_argument("--paused", action="store_true", help="start paused")
     parser.add_argument("--dbg", metavar="FILE",
@@ -182,6 +189,11 @@ def main():
                         help="DAP listen address (default local only; 0.0.0.0 = reachable from other "
                              "machines - no authentication, use on a trusted network only)")
     args = parser.parse_args()
+    if args.irq_low is not None:
+        import sds6_machine
+        if not 1 <= args.irq_low < sds6_machine.IRQ_NOMINAL_PERIOD:
+            parser.error(f"--irq-low must be 1-{sds6_machine.IRQ_NOMINAL_PERIOD - 1} us")
+        sds6_machine.IRQ_LOW = args.irq_low
     if FROZEN and not (args.image or args.rom1 or args.rom2):
         from rom_sets import choose_rom_set              # the firmware next to the exe
         chosen = choose_rom_set(os.path.dirname(sys.executable))

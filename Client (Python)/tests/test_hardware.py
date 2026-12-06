@@ -30,6 +30,54 @@ def press(m, name, ms=150):
     m.run_cycles(ms * MS)
 
 
+class IrqLevel(unittest.TestCase):
+    """/IRQ is the RC oscillator's square wave, level sensitive (low IRQ_LOW of IRQ_PERIOD cycles).
+
+    Synthetic ROM: reset -> SEI, delay loop of N x 5 cycles, CLI, idle. The IRQ handler is
+    INC $10 / RTI (18 cycles with the entry), shorter than the low phase."""
+
+    def machine(self, delay_loops):
+        import sds6_machine
+        rom = bytearray([0xFF]) * 0x2000
+        code = [0xA2, 0xFF, 0x9A, 0x78,                  # LDX #$FF  TXS  SEI
+                0xA0, delay_loops, 0x88, 0xD0, 0xFD,     # LDY #n  loop: DEY  BNE loop
+                0x58, 0x4C, 0x0A, 0xE0]                  # CLI  JMP *
+        rom[0:len(code)] = code
+        rom[0x100:0x104] = [0xE6, 0x10, 0x40, 0x40]      # $E100 IRQ: INC $10 RTI; $E103 NMI: RTI
+        rom[0x1FFA:0x2000] = [0x03, 0xE1, 0x00, 0xE0, 0x00, 0xE1]
+        m = SDS6Machine()
+        m.load_rom(bytes(rom), 0xE000)
+        m.reset()
+        return m, m.mpu.processorCycles, sds6_machine
+
+    def first_irq(self, m, start, limit=2000):
+        while m.mpu.processorCycles - start < limit:
+            m.step()
+            if m.irq_count:
+                return m.mpu.processorCycles - start
+        return None
+
+    def test_masked_tick_served_while_line_low(self):
+        m, start, sm = self.machine(100)                 # CLI at ~509: after the edge (400),
+        t = self.first_irq(m, start)                     # before the line rises (600)
+        self.assertTrue(sm.IRQ_PERIOD <= t < sm.IRQ_PERIOD + sm.IRQ_LOW, t)
+
+    def test_masked_tick_lost_after_line_high(self):
+        m, start, sm = self.machine(130)                 # CLI at ~659: the line is high again
+        t = self.first_irq(m, start)
+        self.assertTrue(2 * sm.IRQ_PERIOD <= t < 2 * sm.IRQ_PERIOD + sm.IRQ_LOW, t)
+
+    def test_short_handler_reenters_while_low(self):
+        m, start, sm = self.machine(1)
+        m.run_cycles(2 * sm.IRQ_PERIOD)                  # settle; then count one whole period
+        n0 = m.irq_count
+        m.run_cycles(sm.IRQ_PERIOD)
+        per_period = m.irq_count - n0
+        self.assertGreater(per_period, 5)                # ~200 / 20 cycles per handler pass
+        # every entry ran the handler (the last one may stop before its INC)
+        self.assertIn(m.bus.ram[0x10], (m.irq_count & 0xFF, (m.irq_count - 1) & 0xFF))
+
+
 class FactoryFirmware(unittest.TestCase):
     def setUp(self):
         self.m = SDS6Machine()
@@ -230,8 +278,8 @@ class MidiCartridgeBoard(unittest.TestCase):
         m.run_cycles(300 * MS)
         m.panel.press(*keymap.matrix_key(8, 2))
         seen = set()
-        for _ in range(30):
-            m.run_cycles(100 * MS)
+        for _ in range(300):                 # every 10 ms: the scan line is lit only part of the
+            m.run_cycles(10 * MS)            # time, so coarse samples depend on the IRQ/NMI phase
             seen.update(c for c, v in enumerate(m.panel.matrix_columns()) if v == 0xFF)
         return seen
 
@@ -300,7 +348,11 @@ class TestMonitor(unittest.TestCase):
         with open(SDS6MON, 'rb') as f:
             m.load_rom(f.read()[0xE000:], 0xE000)
         m.reset()
-        m.run_cycles(30_000 * MS)                                  # power-up RAM test
+        for _ in range(600):                                       # power-up RAM test (~34 s)
+            m.run_cycles(100 * MS)
+            if cls.out.endswith(b'> '):
+                break
+        m.run_cycles(200 * MS)
 
     def type(self, text, ms):
         n = len(self.out)
@@ -321,7 +373,7 @@ class TestMonitor(unittest.TestCase):
 
     def test_2a_rows_change_cleanly(self):
         """Each rows-test step reaches every column at once (DisplayFlush), and the panel's
-        blink bridging does not show two rows in one column: no mixed frame lasts > 1 ms."""
+        blink bridging does not show two rows in one column: no mixed frame lasts > 2 ms."""
         self.type('N01', 0)
         clean = {bytes([1 << b] * 32) for b in range(8)} | {bytes([0xFF] * 32), bytes(32)}
         run = worst = 0
@@ -333,7 +385,7 @@ class TestMonitor(unittest.TestCase):
                 run += 1
                 worst = max(worst, run)
         self.type('\x1b', 300)
-        self.assertLessEqual(worst, 1)
+        self.assertLessEqual(worst, 2)      # the flush shares the CPU with a ~230-cycle IRQ
 
     def test_3_switches(self):
         self.type('N05', 300)
@@ -452,7 +504,7 @@ class MonitorPowerUp(unittest.TestCase):
     def test_clean_power_up(self):
         m = self.boot()
         self.assertTrue(self.out.endswith(b'> '), self.text()[-200:])
-        self.assertLess(self.ms, 30_000)                               # ~23 s at 1 MHz
+        self.assertLess(self.ms, 40_000)        # ~34 s at 1 MHz (the IRQ handler takes ~57 %)
         shown = [d for _, d in self.timeline]
         pages = ['%02X' % p for p in range(0x02, 0x20)]
         self.assertEqual([d for d in shown if d in pages], pages)     # every page 02..1F, in order
@@ -593,8 +645,8 @@ class MonitorKeypad(unittest.TestCase):
     def test_5_decimal_test_numbers(self):
         self.assertIn('No such test', self.term('N1A', 300))       # hex digit: not a number
         self.assertIn('No such test', self.term('N25', 300))       # past the last test (24)
-        self.assertIn('Measuring IRQ and NMI', self.term('N10', 1500))
-        self.assertIn('Retention pattern written', self.term('N12', 300))
+        self.assertIn('Measuring IRQ and NMI', self.term('N10', 2500))
+        self.assertIn('Retention pattern written', self.term('N12', 1500))
 
     def test_stuck_key_blocks_keypad(self):
         m, out = self.boot(hold=keymap.matrix_key(10, 3))          # column $0A, row $DF

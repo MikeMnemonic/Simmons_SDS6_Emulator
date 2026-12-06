@@ -1,7 +1,13 @@
 """SDS6 machine: NMOS 6502 (py65) + SDS6 bus + interrupts + run control.
 
 Interrupts:
-  IRQ  free-running RC oscillator on the main PCB, ~2.5 kHz (every 400 cycles at 1 MHz)
+  IRQ  free-running RC oscillator on the main PCB, ~2.5 kHz (every 400 cycles at 1 MHz): a 7404
+       ring oscillator (U4A-C, R6 68R, C10 4u7) whose output (U4B pin 4) drives /IRQ directly -
+       no latch, and the firmware acknowledges nothing. So /IRQ is a square wave and is LEVEL
+       sensitive: the CPU takes an IRQ whenever the line is low and I is clear. A tick that
+       arrives inside an NMI or an SEI section is still served if I clears while the line is low.
+       A handler that returns while the line is still low is entered again (the factory
+       handlers take >= 217 cycles, longer than the low phase, so they never are).
   NMI  VIA 6522 ~IRQ (Timer 2 = the factory step clock), edge triggered
 The run thread executes in real time (1 MHz) by default; set realtime=False to run flat out.
 """
@@ -17,7 +23,17 @@ from peripherals.uart_6850 import Uart6850
 from peripherals.via_6522 import Via6522
 
 CPU_HZ = 1_000_000
-IRQ_PERIOD = 400                    # cycles: ~2.5 kHz
+IRQ_NOMINAL_PERIOD = 400            # cycles: ~2.5 kHz
+IRQ_PERIOD = IRQ_NOMINAL_PERIOD     # may be changed (e.g. a fault test's slow / fast oscillator)
+IRQ_LOW = 200                       # cycles /IRQ is low per NOMINAL period: 50 % duty
+                                    # (--irq-low changes it).
+                                    # A changed IRQ_PERIOD keeps the duty: an RC oscillator that runs
+                                    # fast or slow keeps its waveform shape.
+
+
+def irq_low_cycles():
+    """Cycles /IRQ stays low after each falling edge, for the current IRQ_PERIOD."""
+    return IRQ_LOW * IRQ_PERIOD // IRQ_NOMINAL_PERIOD
 # User memory exactly as the firmware leaves it after "Clear Clear Pattern Sequence Song":
 # only the header at $0200 (DataValid $A5, list pointers) - everything else zero.
 CLEARED_HEADER = (0x0200, bytes([0xA5, 0x00, 0x58, 0x04]))
@@ -40,7 +56,8 @@ class SDS6Machine:
         self.realtime = True
         self.irq_count = 0
         self.nmi_count = 0
-        self._next_irq = IRQ_PERIOD
+        self._next_irq = IRQ_PERIOD         # cycle of the next falling edge of /IRQ
+        self._irq_low_until = 0             # /IRQ is low while processorCycles < this
         self._nmi_pending = False
         self._run = Event()
         self._quit = Event()
@@ -83,6 +100,7 @@ class SDS6Machine:
             self.via.__init__(self.via.clock)          # the VIA is reset by ~RES too
             self.via.on_dac_write = self.panel.dac_written
             self._next_irq = m.processorCycles + IRQ_PERIOD
+            self._irq_low_until = 0
 
     # -------------------------------------------------------------- execution
     def _interrupt(self, vector):
@@ -98,17 +116,19 @@ class SDS6Machine:
         with self._step_lock:
             m = self.mpu
             m.step()
-            if m.processorCycles >= self.via.next_event and self.via.update(m.processorCycles):
+            c = m.processorCycles
+            if c >= self.via.next_event and self.via.update(c):
                 self._nmi_pending = True
+            if c >= self._next_irq:                      # /IRQ falls, stays low for a while
+                self._irq_low_until = self._next_irq + irq_low_cycles()
+                self._next_irq += IRQ_PERIOD
             if self._nmi_pending:
                 self._nmi_pending = False
                 self.nmi_count += 1
                 self._interrupt(0xFFFA)
-            elif m.processorCycles >= self._next_irq:
-                self._next_irq += IRQ_PERIOD
-                if not m.p & m.INTERRUPT:
-                    self.irq_count += 1
-                    self._interrupt(0xFFFE)
+            elif c < self._irq_low_until and not m.p & m.INTERRUPT:   # level: low and I clear
+                self.irq_count += 1
+                self._interrupt(0xFFFE)
             return m.pc
 
     def run_cycles(self, cycles):
@@ -132,15 +152,16 @@ class SDS6Machine:
                 c = m.processorCycles
                 if c >= via.next_event and via.update(c):
                     self._nmi_pending = True
+                if c >= self._next_irq:                  # /IRQ falls, stays low for a while
+                    self._irq_low_until = self._next_irq + irq_low_cycles()
+                    self._next_irq += IRQ_PERIOD
                 if self._nmi_pending:
                     self._nmi_pending = False
                     self.nmi_count += 1
                     self._interrupt(0xFFFA)
-                elif c >= self._next_irq:
-                    self._next_irq += IRQ_PERIOD
-                    if not m.p & m.INTERRUPT:
-                        self.irq_count += 1
-                        self._interrupt(irq_vector)
+                elif c < self._irq_low_until and not m.p & m.INTERRUPT:   # level: low and I clear
+                    self.irq_count += 1
+                    self._interrupt(irq_vector)
                 if bps and m.pc in bps:
                     return 'breakpoint'
 

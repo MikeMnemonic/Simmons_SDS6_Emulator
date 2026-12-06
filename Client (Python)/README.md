@@ -82,11 +82,12 @@ as a set of its own.
 | `--board rev1\|rev2` | main board: `rev2` (MIDI, default) or `rev1` (`$4000-$7FFF` mirrors RAM + cartridge) |
 | `--slot pack\|midi\|empty` | cartridge slot: memory pack (default), MIDI cartridge board (6850 at `$2000`) or empty |
 | `--no-midi-expansion` | Rev2 without the MIDI expansion PCB's 6850 at `$7000` |
-| `--dip N[,N]` | DIP switches SW1 that are ON. The firmware treats **any** switch on as external sync (it then steps on every timer tick: 4x fast without a sync source) |
+| `--dip N[,N]` | DIP switches SW1 that are ON. The factory firmware (E52/F54, E44/F44) treats **any** switch on as external sync (it then steps on every timer tick: 4x fast without a sync source). The rebuilt E52/F54 ROMs (`_midi`, `_cart`, `_auto`; FIX F10) test `SYNC_Y_N` only and ignore the switches |
 | `--midi-out [DEVICE]` | play the MIDI output on a Windows MIDI device - default the built-in **Microsoft GS Wavetable Synth** (General MIDI, channel 10 = drum kit); DEVICE = index or part of the name |
 | `--voices [synth\|midi\|DEVICE]` | sound for every **voice hit** (sample/hold 0-7), for any firmware, including E44/F44, which has no MIDI. Default `synth`: the General MIDI Standard kit sounds (notes 36 38 37 50 47 43 42 46) read at start-up from the Windows GM sound bank `C:\Windows\System32\drivers\gm.dls` - the samples the GS synth plays, at its velocity curve (velocity = level / 2, amplitude = (velocity/127)²) - played on one winmm waveOut channel per voice, 8 velocity steps: low latency. The bank is read from the local Windows installation only, never copied into the project or the exe; without it, simple synthesised drums are used. `midi` or a device name / index: GM drums on channel 10 (36 38 37 50 47 43 42 46, velocity = level / 2) on that MIDI device, the `--midi-out` device if given; the Microsoft GS Wavetable Synth adds a long delay. The hits are listed in the MIDI OUT strip |
 | `--midi` | also print the MIDI output on the console (the panel's MIDI OUT strip always shows it) |
 | `--ram FILE` | battery-backed RAM, loaded at start and saved on exit (default `sds6_ram.bin`, `--ram ""` for none) |
+| `--irq-low US` | how long the IRQ oscillator holds `/IRQ` low per 400 µs period, default **200** (50 % duty). `/IRQ` is level sensitive, see below |
 | `--fast` | run flat out (~1.2 MHz here) instead of real time |
 | `--paused` | start paused (wait for the debugger) |
 | `--dbg FILE` | cc65 debug file (from `tools/build.py`) so DAP clients can set source line breakpoints |
@@ -150,7 +151,7 @@ long, E4 memory full, E5 too many dynamics (shown as "ES"), E6 empty sequence, E
 
 | File | Hardware |
 |---|---|
-| `sds6_machine.py` | CPU, IRQ (RC oscillator ~2.5 kHz), NMI (VIA ~IRQ), run thread with real-time pacing, breakpoints, battery RAM |
+| `sds6_machine.py` | CPU, IRQ (RC oscillator ~2.5 kHz, level sensitive), NMI (VIA ~IRQ), run thread with real-time pacing, breakpoints, battery RAM |
 | `peripherals/sds6_bus.py` | address decode: RAM `$0000`, cartridge `$2000`, ACIA `$7000`, panel I/O `$8000`/`$C000`, VIA `$8080`, S/H `$8090`, DIP/sync `$9000`/`$D000`, EPROMs `$E000` (mirror `$A000`) |
 | `peripherals/via_6522.py` | 6522: DAC on port A, tempo comparator on PB7, Timer 1 / Timer 2 (step clock → NMI) |
 | `peripherals/uart_6850.py` | 6850 at 31250 baud with byte timing, overrun, optional loopback |
@@ -164,6 +165,16 @@ long, E4 memory full, E5 too many dynamics (shown as "ES"), E6 empty sequence, E
 
 The tempo pots (COARSE, with FINE ±16) drive the comparator input, so the firmware reads them
 through its own ADC routine.
+
+**IRQ.** The ~2.5 kHz IRQ comes from a 7404 RC ring oscillator (U4A-C, R6 68 Ω, C10 4.7 µF)
+whose output drives the CPU's `/IRQ` directly: no latch, no acknowledge. So `/IRQ` is a square
+wave, and the 6502 takes an IRQ whenever the line is low and I is clear. The emulator models
+that level: a tick that arrives inside an NMI or an SEI section is still served if I clears
+while the line is low, and a handler that returns while the line is low is entered again.
+The low time is half the period (50 % duty; `--irq-low`, default 200 µs; a changed oscillator
+period keeps the duty). The factory handlers (E44/F44, E52/F54 and the MIDIEXT / CART builds)
+take at least 217 cycles, so they are entered once per period. Keep it that way: the 11 NOPs in
+the factory IRQ scan are part of those 217 cycles, and SDS6MON pads its handler for the same reason.
 
 ## Key and LED map
 
