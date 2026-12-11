@@ -469,9 +469,12 @@ class MonitorPowerUp(unittest.TestCase):
         return m
 
     def digits(self):
-        """The two digits as text; a lit decimal point is shown as '.' after the digit."""
-        return ''.join(SEG_DIGITS.get(v & 0x7F, '?') + ('.' if v & 0x80 else '')
-                       for v in (self.m.panel.led_register(5), self.m.panel.led_register(6)))
+        """The two digits as text; a lit decimal point is shown as '.' after the digit. The right
+        point alone is the SDS6MON keypad entry cursor and is left out."""
+        left, right = self.m.panel.led_register(5), self.m.panel.led_register(6)
+        if right & 0x80 and not left & 0x80:
+            right &= 0x7F
+        return ''.join(SEG_DIGITS.get(v & 0x7F, '?') + ('.' if v & 0x80 else '') for v in (left, right))
 
     def fail_display(self):
         return all(c == 0xFF for c in self.m.panel.matrix_columns()) and '.' in self.digits()
@@ -517,7 +520,10 @@ class MonitorPowerUp(unittest.TestCase):
             m.run_cycles(5 * MS)                                       # flashing cursor line
             cols.append(m.panel.matrix_columns())
         for c in cols:
-            self.assertEqual(c, [0x01] + [0] * 31)                     # only the prompt marker
+            self.assertEqual(c, [0] * 32)                              # matrix dark
+        m.run_cycles(100 * MS)
+        self.assertEqual(self.digits(), 'PA')
+        self.assertTrue(m.panel.led_register(6) & 0x80)                # "PA." entry cursor: ready
         # the display scan never wrote past the display into the VIA mirrors: setup_via kept
         self.assertEqual(m.bus.via_mirror_writes, 0)
         self.assertEqual((m.via.reg[m.via.DDRA], m.via.reg[m.via.DDRB], m.via.reg[m.via.ACR]),
@@ -609,7 +615,7 @@ class MonitorKeypad(unittest.TestCase):
 
     def test_1_keypad_runs_test(self):
         self.keys('0', '1')
-        self.assertEqual(self.digits(), (0x7E, 0x30))               # "01" while typing
+        self.assertEqual(self.digits(), (0x7E, 0xB0))               # "01." while typing (cursor)
         n = len(self.out)
         press(self.m, 'ENTER', 100)
         seen = []
@@ -622,12 +628,13 @@ class MonitorKeypad(unittest.TestCase):
     def test_2_abort_stops_test(self):
         self.keys('ABORT', ms=400)
         self.assertTrue(self.out.endswith(b'> '), self.out[-80:])
-        self.assertEqual(self.m.panel.matrix_columns(), [0x01] + [0] * 31)  # cleared, prompt
+        self.assertEqual(self.m.panel.matrix_columns(), [0] * 32)   # cleared
+        self.assertEqual(self.digits(), (0, 0x80))                  # entry cursor: ready
 
     def test_3_abort_clears_entry_then_adc(self):
         self.m.via.tempo_pot = 0x9C
         self.keys('9', 'ABORT')
-        self.assertEqual(self.digits(), (0, 0))                     # entry cleared
+        self.assertEqual(self.digits(), (0, 0x80))                  # entry cleared, cursor kept
         out = self.keys('0', '6', 'ENTER', ms=400)
         self.assertIn('N 06', out)
         self.assertIn('ADC $9C', out)
@@ -651,7 +658,7 @@ class MonitorKeypad(unittest.TestCase):
     def test_stuck_key_blocks_keypad(self):
         m, out = self.boot(hold=keymap.matrix_key(10, 3))          # column $0A, row $DF
         m.run_cycles(1500 * MS)
-        self.assertIn('Panel key held: column $0A rows $DF', out.decode('latin-1'))
+        self.assertIn('Key held: column $0A rows $DF', out.decode('latin-1'))
         n = len(out)
         for k in ('0', '1', 'ENTER'):
             press(m, k, 300)
@@ -659,7 +666,7 @@ class MonitorKeypad(unittest.TestCase):
         for k in m.panel._keys:                                     # release it
             k[1] = min(k[1], m.mpu.processorCycles)
         m.run_cycles(200 * MS)
-        self.assertIn('All keys released: keypad ready', out.decode('latin-1'))
+        self.assertIn('Keypad ready', out.decode('latin-1'))
         n = len(out)
         for k in ('0', '1', 'ENTER'):
             press(m, k, 300)
