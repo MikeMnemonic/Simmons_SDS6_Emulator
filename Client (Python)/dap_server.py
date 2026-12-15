@@ -16,6 +16,7 @@ from peripherals import (
 )
 from debuginfo import DebugInfo
 from peripherals.midi_monitor import MidiMonitor
+from peripherals.terminal_text import TerminalText
 from sds6_machine import SDS6Machine
 
 
@@ -36,6 +37,8 @@ class SDS6DebugServer:
         self._source_bps = {}               # source file name -> set of addresses
         self._instruction_bps = set()
         self.uart_echo = None               # callback(byte) for a local terminal
+        self.midi_socket = None             # raw 6850 bytes to / from another program
+        self.terminal_text = TerminalText()  # takes SDS6MON's SysEx wrapper off
         self.midi = MidiMonitor()           # MIDI OUT decoder, shown on the control panel
 
         self.machine = SDS6Machine(uart_output=self._uart_output, board=board, slot=slot,
@@ -69,9 +72,12 @@ class SDS6DebugServer:
     # -------------------------------------------------------------- UART
     def _uart_output(self, value):
         self.midi.feed(value)
-        if self.uart_echo:
-            self.uart_echo(value)
-        self.send_output_event(bytes([value]).decode("latin-1"))
+        if self.midi_socket:
+            self.midi_socket.send(value)
+        for b in self.terminal_text.unwrap(value):
+            if self.uart_echo:
+                self.uart_echo(b)
+            self.send_output_event(chr(b))
 
     def provide_uart_input(self, data):
         self.uart.provide_input(data)

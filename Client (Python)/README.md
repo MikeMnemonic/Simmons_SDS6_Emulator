@@ -78,7 +78,8 @@ as a set of its own.
 | Option | Meaning |
 |---|---|
 | `--image FILE` | one 8 KB `$E000-$FFFF` image, or a 64 KB cc65 image |
-| `--terminal` | console ⇄ 6850 UART: each key is sent as it is pressed (Enter = CR, Esc = `$1B` to stop an SDS6MON test), with local echo; with stdin redirected or off Windows, whole lines are sent with CR |
+| `--terminal` | console ⇄ 6850 UART: each key is sent as it is pressed (Enter = CR, Esc = `$1B` to stop an SDS6MON test), with local echo; with stdin redirected or off Windows, whole lines are sent with CR. SDS6MON's `F0 38 <text> F7` SysEx wrapper is taken off the output; input needs none |
+| `--midi-port [N]` | the unit's MIDI sockets as a TCP port on this PC (default 4712): the raw 6850 bytes, for the SDS6 MIDI terminal (`Test/MIDI_TERMINAL` in SVN, `run.bat --emulator`) |
 | `--board rev1\|rev2` | main board: `rev2` (MIDI, default) or `rev1` (`$4000-$7FFF` mirrors RAM + cartridge) |
 | `--slot pack\|midi\|empty` | cartridge slot: memory pack (default), MIDI cartridge board (6850 at `$2000`) or empty |
 | `--no-midi-expansion` | Rev2 without the MIDI expansion PCB's 6850 at `$7000` |

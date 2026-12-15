@@ -172,7 +172,7 @@ is (keeps RAM, panel state and the current program).
 | Event | Body |
 |---|---|
 | `stopped` | `reason`: `entry`, `breakpoint`, `step`, `pause` or `exception` (the CPU thread failed; a traceback is printed on the emulator console); `threadId: 1` |
-| `output` | log lines (`Loaded ...`, `Reset: PC = ...`, `Debug info: ...`) and every byte the 6850 UART sends (category `console`, one character per byte - MIDI bytes appear as raw characters) |
+| `output` | log lines (`Loaded ...`, `Reset: PC = ...`, `Debug info: ...`) and every byte the 6850 UART sends (category `console`, one character per byte - MIDI bytes appear as raw characters; the `F0 38 ... F7` wrapper around SDS6MON's terminal text is taken off) |
 
 ### Minimal client in Python
 

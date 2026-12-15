@@ -16,6 +16,7 @@ from sds6_machine import SDS6Machine                      # noqa: E402
 from peripherals import keymap                            # noqa: E402
 from peripherals.sds6_bus import SDS6Bus                  # noqa: E402
 from peripherals.seven_segment import sds6_to_panel       # noqa: E402
+from peripherals.terminal_text import TerminalText        # noqa: E402
 
 ROOT = os.path.dirname(HERE)
 E52, F54 = os.path.join(ROOT, 'E52.bin'), os.path.join(ROOT, 'F54.bin')
@@ -28,6 +29,21 @@ def press(m, name, ms=150):
     code = keymap.FUNCTION_KEYS.get(name) or keymap.DIGITS.get(name)
     m.panel.press(code[0], code[1])
     m.run_cycles(ms * MS)
+
+
+def terminal_into(out):
+    """uart_output callback that collects SDS6MON's text, without its SysEx wrapper, in out."""
+    text = TerminalText()
+    return lambda b: out.extend(text.unwrap(b))
+
+
+class TerminalWrapper(unittest.TestCase):
+    def test_unwrap(self):
+        out = bytearray()
+        feed = terminal_into(out)
+        for b in b'\xF0\x38Hi\r\xF7' b'old' b'\x99\x24\x40' b'\xF0\x7D\x01\xF7' b'\xF0\x38> \xF7':
+            feed(b)
+        self.assertEqual(out, b'Hi\rold\x99\x24\x40\xF0\x7D\x01\xF7> ')
 
 
 class IrqLevel(unittest.TestCase):
@@ -344,7 +360,7 @@ class TestMonitor(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.out = bytearray()
-        m = cls.m = SDS6Machine(uart_output=cls.out.append)
+        m = cls.m = SDS6Machine(uart_output=terminal_into(cls.out))
         with open(SDS6MON, 'rb') as f:
             m.load_rom(f.read()[0xE000:], 0xE000)
         m.reset()
@@ -448,7 +464,7 @@ class MonitorPowerUp(unittest.TestCase):
 
     def boot(self, faults=None, ram=None, limit_ms=40_000):
         self.out = bytearray()
-        m = self.m = SDS6Machine(uart_output=self.out.append)
+        m = self.m = SDS6Machine(uart_output=terminal_into(self.out))
         m.bus.__class__ = FaultBus
         m.bus.faults, m.bus.via_mirror_writes = dict(faults or {}), 0
         with open(SDS6MON, 'rb') as f:
@@ -580,7 +596,7 @@ class MonitorKeypad(unittest.TestCase):
     @staticmethod
     def boot(hold=None):
         out = bytearray()
-        m = SDS6Machine(uart_output=out.append)
+        m = SDS6Machine(uart_output=terminal_into(out))
         with open(SDS6MON, 'rb') as f:
             m.load_rom(f.read()[0xE000:], 0xE000)
         m.reset()

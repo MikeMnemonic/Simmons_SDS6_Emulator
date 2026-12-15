@@ -23,6 +23,8 @@ Options:
   --voices [synth|midi|DEVICE]  sound for every voice hit (sample/hold 0-7), any firmware, also
                  E44/F44 (no MIDI): built-in low-latency drum sounds (default), or GM drums on a
                  MIDI device ('midi' = the --midi-out / first device; the GS synth is slow)
+  --midi-port [N]  the unit's MIDI sockets as a local TCP port (default 4712), for the SDS6 MIDI
+                 terminal: midi_terminal.py --emulator [N]
   --midi         also print the MIDI output on the console (the panel always shows it)
   --ram FILE     battery-backed RAM file, loaded at start and saved on exit
                  (default sds6_ram.bin; --ram "" for none)
@@ -156,6 +158,9 @@ def main():
                    else "sds6_ram.bin")
     parser.add_argument("--ram", default=default_ram, help="battery-backed RAM file")
     parser.add_argument("--terminal", action="store_true", help="console <-> 6850 UART")
+    parser.add_argument("--midi-port", nargs="?", const=4712, type=int, metavar="N",
+                        help="the unit's MIDI sockets as a local TCP port (default 4712), for "
+                             "midi_terminal.py --emulator")
     parser.add_argument("--midi", action="store_true", help="also print the MIDI output on the console")
     parser.add_argument("--midi-out", nargs="?", const="", metavar="DEVICE",
                         help="play the MIDI output on a Windows MIDI device (default: the first one, "
@@ -231,6 +236,13 @@ def main():
     machine.realtime = not args.fast
     for n in filter(None, args.dip.split(',')):     # $D000: D3 = SW1-1, D2 = SW1-2, D1 = SW1-3; on = 0
         machine.panel.dip_sync &= ~(1 << (4 - int(n))) & 0xFF
+    if args.midi_port is not None:
+        from peripherals.midi_socket import MidiSocket
+        try:
+            server.midi_socket = MidiSocket(server.provide_uart_input, args.midi_port)
+        except OSError as e:
+            sys.exit(f"Error: MIDI port {args.midi_port} not available: {e}")
+        atexit.register(server.midi_socket.close)
     if args.terminal:
         start_terminal(server)
         server.control_panel.midi_monitor = None   # monitor text, not MIDI
