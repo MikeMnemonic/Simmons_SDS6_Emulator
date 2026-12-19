@@ -73,3 +73,49 @@ Answer the prompts with PATTERN, SEQ, SONG and press RESET after "AC", as above.
 The `.syx` file can also be sent from any SysEx tool, but only after the load announce
 (`F0 7D 53 04 F7`), the three keys, and the SDS6's "ready" reply (`F0 7D 53 03 F7`).
 It must start within about 0.8 s of "ready".
+
+# SDS9 factory demo
+
+`sds9_demo.syx` is the built-in demonstration of the Simmons SDS9 (firmware 6.6), converted to an SDS6 song.
+It loads in the same way as `sds6_demo.syx`, and also **replaces all patterns, sequences and songs**.
+
+Play it with **PLAY**, **SONG**, **0** **1**, **ENTER**, **START**. It lasts about 64 s.
+
+| File | What |
+|---|---|
+| `make_sds9_demo.py` | Converts the demo from an SDS9 ROM image: `python demo/make_sds9_demo.py <SDS9 ROM>`. The ROM is not included. |
+| `sds9_demo.syx` | The SysEx dump (15366 bytes) |
+| `sds9_demo.bin` | The same data as a raw image of RAM `$0200-$1FFF` |
+
+SDS6 channels 1-6 are the SDS9 voices bass, snare, rim, high tom, mid tom and low tom. The dump turns on
+the General MIDI note map (MIDI mode 2).
+
+| Sequence | Tempo display | Patterns | Part |
+|---|---|---|---|
+| 01 | 80 | 01-07 | Intro |
+| 02 | 68 | 08, 09 (24 steps) | Triplets |
+| 03 | 79 | 10-13 | Groove |
+| 04 | 82 | 14-29, some repeated | Tom fill, main groove and ending |
+
+Song 01 plays sequences 01 to 04.
+
+## Differences from the SDS9
+
+- **Kits:** the SDS9 changes kit during the demo, which the SDS6 cannot store. The changes are:
+
+  | Where | Kit |
+  |---|---|
+  | Start | A1 |
+  | Before sequence 02 | B2 |
+  | Before sequence 04 (bar 1 = tom fill) | A1 |
+  | Sequence 04, before bar 2 | C5 |
+  | During bar 6, then before bar 7 | B2, then C5 |
+  | During bar 14, then before bar 15 | B2, then C5 |
+  | During bar 19 (last three tom notes) | D1 |
+- **Echo:** the echo repeats of some SDS9 kits are not included.
+- **Timing:** notes are moved to the nearest step, by 14 ms at most. At the end the song is about 0.3 s
+  ahead of the SDS9.
+- **Dynamics:** each level becomes the nearest of the SDS6's nine values.
+
+Tested in the emulator with the `_midi` and `_auto` ROMs: SysEx load, then the MIDI output of song 01 was compared
+with the SDS9 data (362 notes). Not tested on a real SDS6.
