@@ -46,6 +46,34 @@ class TerminalWrapper(unittest.TestCase):
         self.assertEqual(out, b'Hi\rold\x99\x24\x40\xF0\x7D\x01\xF7> ')
 
 
+class MatrixPersistence(unittest.TestCase):
+    def test_moving_line_is_not_doubled(self):
+        """A line that moves shows in one place, whichever column is written first."""
+        from peripherals.panel_io import PanelIO
+        for order in (range(39, -1, -1), range(40)):
+            now = [0]
+            panel = PanelIO(lambda: now[0])
+            for step in range(70):
+                for x in order:
+                    panel.write_display(0x10 + x, 0xFF if x == step % 32 else 0)
+                    now[0] += 14
+                for _ in range(80):
+                    lit = [c for c, v in enumerate(panel.matrix_columns(persist=True)) if v]
+                    self.assertEqual(lit, [step % 32])
+                    now[0] += 1000
+
+    def test_blinking_line_is_bridged(self):
+        from peripherals.panel_io import PanelIO
+        now = [0]
+        panel = PanelIO(lambda: now[0])
+        for _ in range(10):                                       # 6 ms on, 10 ms off
+            for value, ms in ((0xFF, 6), (0, 10)):
+                panel.write_display(0x15, value)
+                for _ in range(ms):
+                    self.assertEqual(panel.matrix_columns(persist=True)[5], 0xFF)
+                    now[0] += 1000
+
+
 class IrqLevel(unittest.TestCase):
     """/IRQ is the RC oscillator's square wave, level sensitive (low IRQ_LOW of IRQ_PERIOD cycles).
 
@@ -386,6 +414,24 @@ class TestMonitor(unittest.TestCase):
         cols = self.m.panel.matrix_columns()
         self.type('\x1b', 300)
         self.assertEqual(cols, [0x80] * 32)                        # first step: top row
+
+    def test_2b_columns(self):
+        """N 02: columns in order, ~80 ms each, never two lines for longer than the ~0.5 ms
+        the ROM takes to write them."""
+        self.type('N02', 0)
+        steps, double, ms = [], 0, 0
+        for ms in range(3000):
+            self.m.run_cycles(MS)
+            lit = [c for c, v in enumerate(self.m.panel.matrix_columns(persist=True)) if v]
+            double += len(lit) > 1
+            if len(lit) == 1 and (not steps or steps[-1][0] != lit[0]):
+                steps.append((lit[0], ms))
+        self.type('\x1b', 300)
+        self.assertGreater(len(steps), 30)
+        for (a, t), (b, t2) in zip(steps[1:], steps[2:]):
+            self.assertEqual(b, (a + 1) % 32)
+            self.assertTrue(65 <= t2 - t <= 95, t2 - t)
+        self.assertLess(double, 5)
 
     def test_2a_rows_change_cleanly(self):
         """Each rows-test step reaches every column at once (DisplayFlush), and the panel's

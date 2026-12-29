@@ -20,6 +20,7 @@ DIM_DUTY = 0.30                  # a flashing matrix LED on less than this is dr
 DIM_RECENT_CYCLES = 25_000       # ... while it has flashed within the last 25 ms
 DIM_STEADY_CYCLES = 750_000      # ... and has kept flashing in place for 0.75 s (loop line); the
                                  #     scan cursor moves on every step (<= ~250 ms at the slowest tempo)
+MOVE_CYCLES = 1_000              # a light that goes off this soon after another came on has moved there
 FLASH_GAP_CYCLES = 40_000        # an off span longer than this ends a run of flashes
 SH_WINDOW_CYCLES = 50            # a S/H samples DAC writes up to 50 us after its strobe. The
                                  # step loop writes the level ~10 us after the strobe; the
@@ -43,6 +44,7 @@ class PanelIO:
         # cursor can flash at a low duty too, but it moves on every step: only a low-duty flash
         # that stays in place for DIM_STEADY_CYCLES is drawn dim.
         self._flash = {}    # (offset, bit) -> [rise, fall, on_span, off_span, run_start]
+        self._moved_at = -MOVE_CYCLES           # cycle of the last matrix light in a new place
         self._strobe_at = -10
         self.driven_column = None
         self._keys = []                         # [start_cycle, end_cycle, column, rows]
@@ -81,15 +83,14 @@ class PanelIO:
         rose = value & ~old
         if rose and moved:
             group = offset >= 0x30                      # matrix $10-$2F | LED registers $30-$37
+            if not group:
+                self._moved_at = now
             for other in [o for o in held if o != offset and (o >= 0x30) == group]:
                 if group:
                     del held[other]                     # the light moved: forget the old place
                 else:                                   # matrix: only lights that arrived lately
-                    keep = 0                            # (the cursor), not steady hits / loop line
-                    for bit in range(8):
-                        rec = self._flash.get((other, bit))
-                        if held[other][0] >> bit & 1 and rec and now - rec[4] >= DIM_STEADY_CYCLES:
-                            keep |= 1 << bit
+                                                        # (the cursor), not steady hits / loop line
+                    keep = self._steady(other, held[other][0], now)
                     if keep:
                         held[other][0] = keep
                     else:
@@ -102,12 +103,25 @@ class PanelIO:
                                                         # write that also lights new bits is a
                                                         # new pattern (e.g. row 1 -> row 2, a
                                                         # digit 2 -> 3), so the old bits go now
+            if offset < 0x30 and now - self._moved_at < MOVE_CYCLES:
+                fell = self._steady(offset, fell, now)  # the light has just come on elsewhere
+                if not fell:                            # (SDS6MON writes the new column first)
+                    return
             h = held.get(offset)
             if h:
                 h[0] |= fell
                 h[1] = now
             else:
                 held[offset] = [fell, now]
+
+    def _steady(self, offset, bits, now):
+        """Those of bits that have been flashing in place for DIM_STEADY_CYCLES (matrix)."""
+        keep = 0
+        for bit in range(8):
+            rec = self._flash.get((offset, bit))
+            if bits >> bit & 1 and rec and now - rec[4] >= DIM_STEADY_CYCLES:
+                keep |= 1 << bit
+        return keep
 
     def visible(self, offset):
         """Displayed bits plus those that went off less than one blink gap ago (for the GUI),

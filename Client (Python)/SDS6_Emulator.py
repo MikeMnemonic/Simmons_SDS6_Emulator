@@ -266,6 +266,9 @@ def main():
             machine.start()
 
     Thread(target=server.start, name="SDS6 DAP Server", daemon=True).start()
+    # The CPU thread never sleeps when the PC cannot keep up, and every canvas call of the window then
+    # waits one switch interval for the interpreter lock: at the default 5 ms a redraw takes up to 1 s.
+    sys.setswitchinterval(0.0005)
     server.control_panel.run()
     machine.shutdown()      # window closed: stop the CPU before the atexit handlers (RAM save, MIDI close)
 
