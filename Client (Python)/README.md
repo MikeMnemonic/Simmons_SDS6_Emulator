@@ -162,7 +162,7 @@ long, E4 memory full, E5 too many dynamics (shown as "ES"), E6 empty sequence, E
 | `peripherals/voice_out.py` | `--voices midi`: S/H 0-7 hits → GM drum notes |
 | `peripherals/keymap.py` | panel button → key code (column, row) |
 | `led_matrix.py`, `seven_segment.py`, `matrix_switch.py`, `keyboard.py`, `numeric_keypad.py`, `tap_inputs.py` | views used by the Tk control panel |
-| `peripherals/control_panel.py` | the Tk front panel, drawn on one canvas after a photo of the real unit: matrix glass with the printed grid and pattern numbers, bar markers, beat brackets, bracketed keys with LEDs, tempo knobs, keypad. Click a key to press it, click an LED to toggle that hit, drag a knob to turn it |
+| `peripherals/control_panel.py` | the Tk front panel, drawn on one canvas after a photo of the real unit: matrix glass with the printed grid and pattern numbers, bar markers, beat brackets, bracketed keys with LEDs, tempo knobs, keypad. Click a key to press it (it stays down while the mouse button is held, at least 120 ms), click an LED to toggle that hit, drag a knob to turn it |
 
 The tempo pots (COARSE, with FINE ±16) drive the comparator input, so the firmware reads them
 through its own ADC routine.

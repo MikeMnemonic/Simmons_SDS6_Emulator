@@ -34,6 +34,5 @@ class NumericKeypad:
     def press_key(self, key):
         key = str(key)
         if key not in DIGITS:
-            return False
-        self.panel.press(*DIGITS[key][:2])
-        return True
+            return None
+        return self.panel.press(*DIGITS[key][:2])

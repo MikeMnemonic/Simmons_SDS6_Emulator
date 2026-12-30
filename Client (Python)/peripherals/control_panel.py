@@ -84,6 +84,7 @@ class SDS6ControlPanel:
         self._midi_count = None
         self.tap_inputs = None              # TapInputs: TAP strip + PC keys 1-8 (E44/F44)
         self._tap_buttons = []
+        self._mouse_key = None              # the key the mouse is holding down
 
     def run(self):
         """Run the shared Tk event loop on the caller's main thread."""
@@ -138,9 +139,21 @@ class SDS6ControlPanel:
                                    font=(family, size, "bold" if bold else "normal"))
 
     def _clickable(self, item, action):
-        self._c.tag_bind(item, "<Button-1>", lambda event: action())
+        self._c.tag_bind(item, "<Button-1>", lambda event: self._mouse_down(action()))
         self._c.tag_bind(item, "<Enter>", lambda event: self._c.configure(cursor="hand2"))
         self._c.tag_bind(item, "<Leave>", lambda event: self._c.configure(cursor=""))
+
+    def _mouse_down(self, key):
+        """key: the press just made (PanelIO.press), held until the mouse button goes up."""
+        self._mouse_up()
+        if key:
+            self.keypad.panel.hold(key)
+            self._mouse_key = key
+
+    def _mouse_up(self, event=None):
+        if self._mouse_key:
+            self.keypad.panel.release(self._mouse_key)
+            self._mouse_key = None
 
     def _bracket(self, x, top, bottom, half=22, foot=4):
         """The white [ ] outline printed around each key."""
@@ -250,6 +263,7 @@ class SDS6ControlPanel:
                 row.append((halo, core, hot))
             self._matrix_leds.append(row)
         c.bind("<Button-1>", self._click_matrix_led, add="+")
+        c.bind("<ButtonRelease-1>", self._mouse_up, add="+")
 
         # channel select keys
         self._text(84, 148, "CHANNEL\nSELECT", 7)
@@ -299,7 +313,7 @@ class SDS6ControlPanel:
         if abs(COL_X[column] - event.x) > PITCH / 2 or abs(ROW_Y[row] - event.y) > PITCH / 2:
             return
         if column < self.matrix_display.WIDTH and row < self.matrix_display.HEIGHT:
-            self.matrix_switch.press_led(column, row)
+            self._mouse_down(self.matrix_switch.press_led(column, row))
 
     def _build_keyboard(self):
         c = self._c
@@ -456,8 +470,9 @@ class SDS6ControlPanel:
                 fg="#ffffff",
                 activebackground="#303030",
                 activeforeground="#ffffff",
-                command=lambda value=n: self.tap_inputs.tap(value),
             )
+            button.bind("<Button-1>", lambda event, value=n: self._mouse_down(self.tap_inputs.tap(value)))
+            button.bind("<ButtonRelease-1>", self._mouse_up)
             button.grid(row=0, column=n - 1, padx=3, pady=2)
             self._tap_buttons.append(button)
         self._tk.Label(

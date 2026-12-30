@@ -67,4 +67,4 @@ class KeyboardPeripheral:
     def toggle_switch(self, switch_index):
         if not 0 <= switch_index < self.SWITCH_COUNT:
             raise ValueError("Keyboard switch index is out of range")
-        self.panel.press(*self.codes[switch_index])
+        return self.panel.press(*self.codes[switch_index])

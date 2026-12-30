@@ -74,6 +74,39 @@ class MatrixPersistence(unittest.TestCase):
                     now[0] += 1000
 
 
+class MouseHold(unittest.TestCase):
+    def test_key_is_down_while_the_button_is_held(self):
+        import tkinter as tk
+        from unittest import mock
+        from dap_server import SDS6DebugServer
+        server = SDS6DebugServer()
+        gui, panel, mpu = server.control_panel, server.machine.panel, server.machine.mpu
+        with mock.patch.object(tk.Misc, 'mainloop'):
+            gui.run()
+        if gui._root is None:
+            self.skipTest('no display')
+        self.addCleanup(gui._root.destroy)
+        c = gui._c
+        gui._root.update()                                         # drawn: items can be hit
+        led = [sum(v) / 2 for v in zip(*(lambda b: (b[:2], b[2:]))(c.coords(gui._matrix_leds[2][4][1])))]
+        for x, y, key in [
+                (*c.coords(gui._keyboard_faces[0][0])[:2], keymap.FUNCTION_KEYS['PROG'][:2]),
+                (*c.coords(gui._keypad_faces['5'][0])[:2], keymap.DIGITS['5'][:2]),
+                (*led, (4, 0xFF ^ 0x20))]:                         # row 3 from the top, step 5
+            x, y = int(x) + 3, int(y) + 3
+            for held in (1_000, 2_000_000):                        # a quick click, a long hold
+                c.event_generate('<Motion>', x=x, y=y)
+                gui._root.update()
+                c.event_generate('<Button-1>', x=x, y=y)
+                mpu.processorCycles += held
+                self.assertEqual(panel.pressed(), {key})
+                c.event_generate('<ButtonRelease-1>', x=x, y=y)
+                if held < 120_000:
+                    self.assertEqual(panel.pressed(), {key})       # at least 120 ms
+                    mpu.processorCycles += 120_000
+                self.assertEqual(panel.pressed(), set())
+
+
 class IrqLevel(unittest.TestCase):
     """/IRQ is the RC oscillator's square wave, level sensitive (low IRQ_LOW of IRQ_PERIOD cycles).
 

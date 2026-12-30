@@ -13,7 +13,7 @@ Confirmed from the factory firmware (E52/F54) and the main PCB schematic:
 """
 from threading import Lock
 
-HOLD_CYCLES = 120_000            # a GUI key press is held 120 ms
+HOLD_CYCLES = 120_000            # a key press lasts at least 120 ms
 HOLD_OFF_CYCLES = 16_000         # bridge an LED "off" gap up to 16 ms (see PanelIO.visible)
 MATRIX_HOLD_OFF_CYCLES = 25_000  # matrix: up to 25 ms (the scan cursor is off up to ~15 ms)
 DIM_DUTY = 0.30                  # a flashing matrix LED on less than this is drawn dim
@@ -226,10 +226,23 @@ class PanelIO:
 
     # -------------------------------------------------------------- inputs from the GUI
     def press(self, column, rows, hold_cycles=HOLD_CYCLES):
-        """Hold key (column, active-low row mask) for hold_cycles from now."""
+        """Hold key (column, active-low row mask) for hold_cycles from now. Returns the press,
+        for hold() / release()."""
         now = self.clock()
+        key = [now, now + hold_cycles, column, rows & 0xFF]
         with self._lock:
-            self._keys.append([now, now + hold_cycles, column, rows & 0xFF])
+            self._keys.append(key)
+        return key
+
+    def hold(self, key):
+        """Keep a press down until release() (mouse button held on a key)."""
+        with self._lock:
+            key[1] = float('inf')
+
+    def release(self, key):
+        """End a held press, but not before HOLD_CYCLES (the firmware debounces the keys)."""
+        with self._lock:
+            key[1] = max(key[0] + HOLD_CYCLES, self.clock())
 
     def pressed(self):
         """Currently held keys as a set of (column, rows)."""

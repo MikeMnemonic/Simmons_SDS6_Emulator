@@ -32,4 +32,4 @@ class TapInputs:
         """Press tap n (1-8)."""
         if not 1 <= n <= self.COUNT:
             raise ValueError("Tap number is out of range")
-        self.panel.press(*self.codes[n - 1])
+        return self.panel.press(*self.codes[n - 1])

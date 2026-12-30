@@ -25,7 +25,7 @@ class MatrixSwitch:
     def press_horizontal(self, column):
         if not 0 <= column < self.WIDTH:
             raise ValueError("Horizontal switch column is out of range")
-        self.panel.press(column, 0xFF ^ (1 << self.selected_vertical))
+        return self.panel.press(column, 0xFF ^ (1 << self.selected_vertical))
 
     def press_led(self, column, row_from_top):
         """Toggle the hit under a matrix LED (row 0 = top = channel 1): selects that channel
@@ -33,7 +33,7 @@ class MatrixSwitch:
         if not (0 <= column < self.WIDTH and 0 <= row_from_top < self.HEIGHT):
             raise ValueError("Matrix LED is out of range")
         self.select_vertical(self.HEIGHT - 1 - row_from_top)
-        self.press_horizontal(column)
+        return self.press_horizontal(column)
 
     def select_vertical(self, row):
         if not 0 <= row < self.HEIGHT:
